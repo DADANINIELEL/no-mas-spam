@@ -16,10 +16,11 @@ present.
    restrict members and to send group messages, so it can moderate users and
    report each group's outcome. The bot tracks groups from its membership
    updates and observed group messages.
-3. Install the project:
+3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and sync
+   the project dependencies:
 
    ```sh
-   python -m pip install -e .
+   uv sync --extra test
    ```
 
 4. Set the required environment variables `BOT_TOKEN` and `OPENCODE_API_KEY`.
@@ -32,14 +33,37 @@ present.
 6. Start long polling:
 
    ```sh
-   python -m telegram_spam_bot.main
+   uv run python -m telegram_spam_bot.main
    ```
 
 7. Run the tests:
 
    ```sh
-   python -m pytest -q
+   uv run --extra test pytest -q
    ```
+
+## Deploy with Dokploy
+
+This bot uses Telegram long polling, so it does not need an exposed HTTP port or
+a GitHub Actions workflow. Dokploy can build the included `Dockerfile` and
+redeploy it when GitHub notifies Dokploy of a push:
+
+1. In Dokploy, create an **Application** from your GitHub repository and select
+   the branch you want to deploy.
+2. Set the build type to **Dockerfile** and the Dockerfile path to `Dockerfile`.
+   Enable automatic deployments for the repository/branch so Dokploy deploys
+   on each push.
+3. Add `BOT_TOKEN` and `OPENCODE_API_KEY` as environment variables in the
+   application settings. Add any optional settings there too; do not commit
+   secrets or deploy a `.env` file.
+4. Add persistent storage mounted at `/data` in the container. The image sets
+   `DB_PATH=/data/bot.sqlite3`; keep this path on the persistent volume and make
+   it writable by the container's UID `10001` (`app`).
+5. Deploy the application. No port mapping is needed. Run a single replica with
+   this SQLite setup; multiple bot instances are not supported.
+
+After setup, pushing to the selected branch triggers a new image build and
+deployment through Dokploy's GitHub integration/webhook.
 
 ### Configuration
 
