@@ -174,21 +174,38 @@ async def test_retryable_ban_or_failed_notice_remains_pending(database, groups):
 
 
 @pytest.mark.asyncio
-async def test_moderation_error_is_bounded_and_authorization_secret_is_redacted(
-    database, groups
+@pytest.mark.parametrize(
+    "unsafe_error",
+    [
+        "token=api-secret-value",
+        "401 from Telegram bot 123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi",
+        "Please click this suspicious link and send me your password.",
+    ],
+)
+async def test_unknown_moderation_errors_store_only_generic_code(
+    database, groups, unsafe_error
 ):
     moderation = ModerationRepository(database)
     await moderation.seed_attempts(45, groups)
     await moderation.set_ban_status(
-        45,
-        groups[0].chat_id,
-        "retryable_error",
-        "Authorization: Bearer top-secret-value " + "x" * 600,
+        45, groups[0].chat_id, "retryable_error", unsafe_error
     )
 
     saved = (await moderation.list_pending())[0]
-    assert "top-secret-value" not in saved.last_error
-    assert len(saved.last_error) <= 512
+    assert saved.last_error == "unknown_error"
+    assert unsafe_error not in saved.last_error
+
+
+@pytest.mark.asyncio
+async def test_moderation_error_codes_are_normalized_from_allow_list(database, groups):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(46, groups)
+    await moderation.set_ban_status(
+        46, groups[0].chat_id, "retryable_error", " TELEGRAM-TIMEOUT "
+    )
+
+    saved = (await moderation.list_pending())[0]
+    assert saved.last_error == "telegram_timeout"
 
 
 @pytest.mark.asyncio

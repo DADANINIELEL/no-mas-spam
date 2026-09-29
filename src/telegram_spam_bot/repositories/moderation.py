@@ -21,7 +21,20 @@ BAN_STATUSES = frozenset(
     }
 )
 NOTICE_STATUSES = frozenset({"pending", "sent", "failed"})
-MAX_ERROR_LENGTH = 512
+ERROR_CODES = frozenset(
+    {
+        "telegram_api_error",
+        "telegram_network_error",
+        "telegram_permissions_insufficient",
+        "telegram_rate_limited",
+        "telegram_retryable_error",
+        "telegram_terminal_error",
+        "telegram_timeout",
+        "notice_delivery_error",
+        "unknown_error",
+    }
+)
+UNKNOWN_ERROR_CODE = "unknown_error"
 
 
 @dataclass(frozen=True)
@@ -109,7 +122,7 @@ class ModerationRepository:
         chat_id: int,
         error: str | None,
     ) -> None:
-        bounded_error = _bounded_error(error)
+        safe_error_code = _safe_error_code(error)
         async with database_lock(self._database):
             cursor = await self._database.execute(
                 f"""
@@ -117,21 +130,21 @@ class ModerationRepository:
                 SET {column} = ?, last_error = ?, updated_at = ?
                 WHERE user_id = ? AND chat_id = ?
                 """,
-                (status, bounded_error, _utc_now(), user_id, chat_id),
+                (status, safe_error_code, _utc_now(), user_id, chat_id),
             )
         if cursor.rowcount == 0:
             raise KeyError("moderation attempt does not exist")
 
 
-def _bounded_error(error: str | None) -> str | None:
+def _safe_error_code(error: str | None) -> str | None:
     if error is None:
         return None
     if not isinstance(error, str):
         raise TypeError("error must be a string or None")
-    # Callers should pass technical codes/reasons only, never message content/secrets.
-    redacted = re.sub(r"(?i)(authorization\s*:\s*)[^\r\n]+", r"\1[REDACTED]", error)
-    redacted = re.sub(r"(?i)(\bbearer\s+)[^\s,;]+", r"\1[REDACTED]", redacted)
-    return redacted[:MAX_ERROR_LENGTH]
+    normalized = re.sub(r"[\s-]+", "_", error.strip().lower())
+    if normalized in ERROR_CODES:
+        return normalized
+    return UNKNOWN_ERROR_CODE
 
 
 def _utc_now() -> str:
