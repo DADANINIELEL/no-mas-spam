@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from collections import defaultdict
+
+import pytest
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNetworkError,
+    TelegramRetryAfter,
+    TelegramServerError,
+)
+
+from telegram_spam_bot.repositories import (
+    GroupRepository,
+    ModerationRepository,
+    UserRepository,
+)
+from telegram_spam_bot.services.moderation import ModerationService
+
+
+class FakeBot:
+    def __init__(self):
+        self.bans = []
+        self.messages = []
+        self.ban_errors = defaultdict(list)
+        self.message_errors = defaultdict(list)
+
+    async def ban_chat_member(self, chat_id, user_id, revoke_messages=True):
+        call = (chat_id, user_id, revoke_messages)
+        self.bans.append(call)
+        errors = self.ban_errors[chat_id]
+        if errors:
+            raise errors.pop(0)
+
+    async def send_message(self, chat_id, text):
+        self.messages.append((chat_id, text))
+        errors = self.message_errors[chat_id]
+        if errors:
+            raise errors.pop(0)
+
+
+def telegram_error(error_type, message="test error"):
+    if error_type is TelegramRetryAfter:
+        return error_type(None, message, retry_after=0)
+    return error_type(None, message)
+
+
+@pytest.mark.asyncio
+async def test_ban_everywhere_fans_out_to_active_groups_and_records_per_group(
+    database,
+):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "One", "supergroup", "member", True)
+    await groups.set_membership(-1002, "Two", "group", "administrator", True)
+    await groups.set_membership(-1003, "Inactive", "group", "left", False)
+    bot = FakeBot()
+    bot.ban_errors[-1002].append(
+        telegram_error(TelegramForbiddenError, "not enough rights")
+    )
+    moderation = ModerationRepository(database)
+    users = UserRepository(database)
+
+    await ModerationService(bot, groups, users, moderation).ban_everywhere(42, 0.97)
+
+    assert bot.bans == [(-1002, 42, True), (-1001, 42, True)]
+    assert [chat_id for chat_id, _ in bot.messages] == [-1002, -1001]
+    assert "permis" in bot.messages[0][1].lower()
+    assert "expuls" in bot.messages[1][1].lower()
+    assert all("tg://user?id=42" in text for _, text in bot.messages)
+    assert "One" not in bot.messages[1][1]
+    assert await users.get(42) is not None
+    attempts = await (await database.execute(
+        "SELECT chat_id, ban_status, notice_status FROM moderation_attempts "
+        "ORDER BY chat_id"
+    )).fetchall()
+    assert [tuple(attempt) for attempt in attempts] == [
+        (-1002, "permissions_insufficient", "sent"),
+        (-1001, "banned", "sent"),
+    ]
+    saved = await (await database.execute(
+        "SELECT spam_probability, spam_detected_at FROM users WHERE user_id = 42"
+    )).fetchone()
+    assert saved[0] == 0.97
+    assert saved[1] is not None
+
+
+@pytest.mark.asyncio
+async def test_failed_notice_does_not_interrupt_other_group_moderation(database):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "One", "supergroup", "member", True)
+    await groups.set_membership(-1002, "Two", "group", "member", True)
+    bot = FakeBot()
+    bot.message_errors[-1001].extend(
+        [
+            telegram_error(TelegramNetworkError, "connection failed"),
+            telegram_error(TelegramNetworkError, "connection failed"),
+        ]
+    )
+    moderation = ModerationRepository(database)
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).ban_everywhere(
+        43, 0.98
+    )
+
+    assert bot.bans == [(-1002, 43, True), (-1001, 43, True)]
+    assert [chat_id for chat_id, _ in bot.messages] == [-1002, -1001, -1001]
+    attempts = await moderation.list_pending()
+    assert [(attempt.chat_id, attempt.ban_status, attempt.notice_status) for attempt in attempts] == [
+        (-1001, "banned", "failed")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_non_permission_bad_request_is_terminal_and_fanout_continues(database):
+    groups = GroupRepository(database)
+    for chat_id in (-1001, -1002):
+        await groups.set_membership(chat_id, None, "group", "member", True)
+    bot = FakeBot()
+    bot.ban_errors[-1001].append(
+        telegram_error(TelegramBadRequest, "user is not a member")
+    )
+    moderation = ModerationRepository(database)
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).ban_everywhere(
+        44, 0.99
+    )
+
+    assert bot.bans == [(-1002, 44, True), (-1001, 44, True)]
+    assert [chat_id for chat_id, _ in bot.messages] == [-1002, -1001]
+    attempts = await (await database.execute(
+        "SELECT chat_id, ban_status, notice_status FROM moderation_attempts "
+        "ORDER BY chat_id"
+    )).fetchall()
+    assert [tuple(attempt) for attempt in attempts] == [
+        (-1002, "banned", "sent"),
+        (-1001, "terminal_error", "sent"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_bad_request_for_missing_moderation_rights_is_permission_failure(database):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, None, "group", "member", True)
+    bot = FakeBot()
+    bot.ban_errors[-1001].append(
+        telegram_error(
+            TelegramBadRequest,
+            "not enough rights to restrict/unrestrict chat member",
+        )
+    )
+    moderation = ModerationRepository(database)
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).ban_everywhere(
+        49, 0.99
+    )
+
+    row = await (await database.execute(
+        "SELECT ban_status, notice_status FROM moderation_attempts "
+        "WHERE user_id = 49 AND chat_id = -1001"
+    )).fetchone()
+    assert tuple(row) == ("permissions_insufficient", "sent")
+    assert "permis" in bot.messages[0][1].lower()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_type", [TelegramNetworkError, TelegramServerError, TelegramRetryAfter]
+)
+async def test_transient_ban_error_is_retried_once_then_left_recoverable(
+    database, error_type
+):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, None, "group", "member", True)
+    bot = FakeBot()
+    bot.ban_errors[-1001].extend(
+        [
+            telegram_error(error_type),
+            telegram_error(error_type),
+        ]
+    )
+    moderation = ModerationRepository(database)
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).ban_everywhere(
+        45, 0.99
+    )
+
+    assert bot.bans == [(-1001, 45, True), (-1001, 45, True)]
+    assert (await moderation.list_pending())[0].ban_status == "retryable_error"
+
+
+@pytest.mark.asyncio
+async def test_resume_retries_only_retryable_work_and_never_repeats_completed_operations(
+    database,
+):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "One", "group", "member", True)
+    await groups.set_membership(-1002, "Two", "group", "member", True)
+    await groups.set_membership(-1003, "Inactive", "group", "member", True)
+    active = await groups.list_active()
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(46, active)
+    await moderation.set_ban_status(46, -1001, "banned")
+    await moderation.set_notice_status(46, -1001, "sent")
+    await moderation.set_ban_status(46, -1002, "permissions_insufficient")
+    await moderation.set_notice_status(46, -1002, "sent")
+    await moderation.set_ban_status(46, -1003, "retryable_error", "telegram_timeout")
+    await groups.set_membership(-1003, "Inactive", "group", "left", False)
+    bot = FakeBot()
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).resume_pending()
+
+    assert bot.bans == []
+    assert bot.messages == []
+    pending = await moderation.list_pending()
+    assert [(attempt.chat_id, attempt.ban_status) for attempt in pending] == [
+        (-1003, "retryable_error")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_resume_retries_pending_and_failed_notices_without_repeating_ban(database):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "One", "group", "member", True)
+    await groups.set_membership(-1002, "Two", "group", "member", True)
+    active = await groups.list_active()
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(47, active)
+    await moderation.set_ban_status(47, -1001, "banned")
+    await moderation.set_notice_status(47, -1001, "failed", "notice_delivery_error")
+    await moderation.set_ban_status(47, -1002, "retryable_error", "telegram_timeout")
+    await moderation.set_notice_status(47, -1002, "sent")
+    bot = FakeBot()
+    bot.ban_errors[-1002].extend(
+        [
+            telegram_error(TelegramNetworkError, "still unavailable"),
+            telegram_error(TelegramNetworkError, "still unavailable"),
+        ]
+    )
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).resume_pending()
+
+    assert bot.bans == [(-1002, 47, True), (-1002, 47, True)]
+    assert [chat_id for chat_id, _ in bot.messages] == [-1001]
+    attempts = await moderation.list_pending()
+    assert [(attempt.chat_id, attempt.ban_status, attempt.notice_status) for attempt in attempts] == [
+        (-1002, "retryable_error", "sent")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_global_detection_and_attempts_are_seeded_before_external_calls(database):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "One", "group", "member", True)
+    bot = FakeBot()
+    moderation = ModerationRepository(database)
+
+    async def inspect_persisted_before_ban(chat_id, user_id, revoke_messages=True):
+        saved = await (await database.execute(
+            "SELECT spam_probability, spam_detected_at FROM users WHERE user_id = ?",
+            (user_id,),
+        )).fetchone()
+        attempts = await moderation.list_pending()
+        assert saved[0] == 0.95
+        assert saved[1] is not None
+        assert [(attempt.user_id, attempt.chat_id) for attempt in attempts] == [
+            (user_id, chat_id)
+        ]
+        bot.bans.append((chat_id, user_id, revoke_messages))
+
+    bot.ban_chat_member = inspect_persisted_before_ban
+
+    await ModerationService(bot, groups, UserRepository(database), moderation).ban_everywhere(
+        48, 0.95
+    )
+
+    assert bot.bans == [(-1001, 48, True)]
