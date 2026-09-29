@@ -1,0 +1,80 @@
+"""Application entry point for the single-process Telegram bot."""
+
+import asyncio
+import logging
+from pathlib import Path
+
+import aiohttp
+from aiogram import Bot, Dispatcher, Router
+
+from telegram_spam_bot.config import Settings
+from telegram_spam_bot.db import open_database
+from telegram_spam_bot.handlers.membership import register_membership_handlers
+from telegram_spam_bot.handlers.messages import register_message_handlers
+from telegram_spam_bot.repositories import (
+    GroupRepository,
+    ModerationRepository,
+    UserRepository,
+)
+from telegram_spam_bot.services.jev import JevClient
+from telegram_spam_bot.services.message_processor import MessageProcessor
+from telegram_spam_bot.services.moderation import ModerationService
+
+
+async def main() -> None:
+    """Load configuration, initialize dependencies, poll, and close resources."""
+    # Settings.from_env loads .env before validating the required credentials.
+    settings = Settings.from_env()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO)
+    )
+
+    database = None
+    jev_session = None
+    bot = None
+    try:
+        database = await open_database(Path(settings.db_path))
+        jev_session = aiohttp.ClientSession()
+        bot = Bot(token=settings.bot_token)
+
+        groups = GroupRepository(database)
+        users = UserRepository(database)
+        moderation_attempts = ModerationRepository(database)
+        classifier = JevClient(jev_session, settings)
+        moderation = ModerationService(
+            bot, groups, users, moderation_attempts
+        )
+        processor = MessageProcessor(
+            users, groups, classifier, moderation, settings
+        )
+
+        router = Router()
+        register_membership_handlers(router, groups)
+        register_message_handlers(router, bot, processor)
+
+        dispatcher = Dispatcher()
+        dispatcher.include_router(router)
+
+        # Complete recoverable work before accepting any new message updates.
+        await moderation.resume_pending()
+        await dispatcher.start_polling(
+            bot,
+            allowed_updates=["message", "my_chat_member"],
+            close_bot_session=False,
+        )
+    finally:
+        # Nest cleanup so a failure closing one resource cannot skip the rest.
+        try:
+            if bot is not None:
+                await bot.session.close()
+        finally:
+            try:
+                if jev_session is not None:
+                    await jev_session.close()
+            finally:
+                if database is not None:
+                    await database.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
