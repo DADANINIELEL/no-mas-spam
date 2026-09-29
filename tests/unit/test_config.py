@@ -1,0 +1,91 @@
+import pytest
+
+from telegram_spam_bot.config import Settings
+
+
+def _set_required_settings(monkeypatch):
+    monkeypatch.setenv("BOT_TOKEN", "123:test")
+    monkeypatch.setenv("OPENCODE_API_KEY", "zen-test")
+
+
+def test_defaults_and_required_secrets(monkeypatch, tmp_path):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "state" / "bot.sqlite3"))
+
+    settings = Settings.from_env()
+
+    assert settings.bot_token == "123:test"
+    assert settings.opencode_api_key == "zen-test"
+    assert settings.jev_endpoint == "https://opencode.ai/zen/v1/systemone"
+    assert settings.jev_model == "jev-1.13"
+    assert settings.db_path == str(tmp_path / "state" / "bot.sqlite3")
+    assert settings.classify_first_n == 3
+    assert settings.spam_threshold == 0.90
+
+
+@pytest.mark.parametrize("name", ["BOT_TOKEN", "OPENCODE_API_KEY"])
+def test_rejects_missing_required_secrets_without_exposing_values(monkeypatch, name):
+    _set_required_settings(monkeypatch)
+    monkeypatch.delenv(name)
+
+    with pytest.raises(ValueError, match=name) as error:
+        Settings.from_env()
+
+    assert "123:test" not in str(error.value)
+    assert "zen-test" not in str(error.value)
+
+
+def test_rejects_out_of_range_threshold_without_exposing_value(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("SPAM_THRESHOLD", "1.1")
+
+    with pytest.raises(ValueError, match="SPAM_THRESHOLD") as error:
+        Settings.from_env()
+
+    assert "1.1" not in str(error.value)
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_rejects_non_positive_classification_count(monkeypatch, value):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("CLASSIFY_FIRST_N", value)
+
+    with pytest.raises(ValueError, match="CLASSIFY_FIRST_N"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_rejects_non_positive_jev_timeout(monkeypatch, value):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(ValueError, match="JEV_TIMEOUT_SECONDS"):
+        Settings.from_env()
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_rejects_non_finite_jev_timeout(monkeypatch, value):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_TIMEOUT_SECONDS", value)
+
+    with pytest.raises(ValueError, match="JEV_TIMEOUT_SECONDS"):
+        Settings.from_env()
+
+
+def test_invalid_numeric_setting_does_not_expose_value_in_exception_chain(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_TIMEOUT_SECONDS", "private-timeout-value")
+
+    with pytest.raises(ValueError, match="JEV_TIMEOUT_SECONDS") as error:
+        Settings.from_env()
+
+    assert error.value.__cause__ is None
+
+
+@pytest.mark.parametrize("endpoint", ["http://example.com/classify", "not a URL"])
+def test_rejects_non_https_jev_endpoint(monkeypatch, endpoint):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_ENDPOINT", endpoint)
+
+    with pytest.raises(ValueError, match="JEV_ENDPOINT"):
+        Settings.from_env()

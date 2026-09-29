@@ -1,0 +1,96 @@
+"""Environment-backed application settings."""
+
+import math
+import os
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from dotenv import load_dotenv
+
+
+@dataclass(frozen=True)
+class Settings:
+    bot_token: str
+    opencode_api_key: str
+    jev_endpoint: str
+    jev_model: str
+    db_path: str
+    classify_first_n: int
+    spam_threshold: float
+    jev_timeout_seconds: float
+    log_level: str
+
+    @classmethod
+    def from_env(cls) -> "Settings":
+        """Load settings from the environment, supplemented by a local .env file."""
+        load_dotenv()
+
+        bot_token = _required("BOT_TOKEN")
+        opencode_api_key = _required("OPENCODE_API_KEY")
+        jev_endpoint = os.getenv(
+            "JEV_ENDPOINT", "https://opencode.ai/zen/v1/systemone"
+        )
+        try:
+            parsed_endpoint = urlsplit(jev_endpoint)
+            is_https_endpoint = (
+                parsed_endpoint.scheme == "https" and bool(parsed_endpoint.netloc)
+            )
+        except ValueError:
+            is_https_endpoint = False
+        if not is_https_endpoint:
+            raise ValueError("JEV_ENDPOINT must be an HTTPS URL")
+
+        classify_first_n = _positive_int("CLASSIFY_FIRST_N", 3)
+        spam_threshold = _float("SPAM_THRESHOLD", 0.90)
+        if not 0 <= spam_threshold <= 1:
+            raise ValueError("SPAM_THRESHOLD must be between 0 and 1")
+
+        jev_timeout_seconds = _float("JEV_TIMEOUT_SECONDS", 30.0)
+        if not math.isfinite(jev_timeout_seconds) or jev_timeout_seconds <= 0:
+            raise ValueError("JEV_TIMEOUT_SECONDS must be positive")
+
+        return cls(
+            bot_token=bot_token,
+            opencode_api_key=opencode_api_key,
+            jev_endpoint=jev_endpoint,
+            jev_model=os.getenv("JEV_MODEL", "jev-1.13"),
+            db_path=os.getenv("DB_PATH", "./data/bot.sqlite3"),
+            classify_first_n=classify_first_n,
+            spam_threshold=spam_threshold,
+            jev_timeout_seconds=jev_timeout_seconds,
+            log_level=os.getenv("LOG_LEVEL", "INFO"),
+        )
+
+
+def _required(name: str) -> str:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        raise ValueError(f"{name} is required")
+    return value
+
+
+def _positive_int(name: str, default: int) -> int:
+    value = _int(name, default)
+    if value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return value
+
+
+def _int(name: str, default: int) -> int:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer") from None
+
+
+def _float(name: str, default: float) -> float:
+    value = os.getenv(name)
+    if value is None:
+        return default
+    try:
+        return float(value)
+    except ValueError:
+        raise ValueError(f"{name} must be a number") from None
