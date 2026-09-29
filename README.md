@@ -1,0 +1,85 @@
+# Telegram group spam moderation bot
+
+This bot evaluates eligible messages in Telegram groups with OpenCode Zen's Jev
+classifier. When a user's spam probability is strictly above the configured
+threshold, it attempts to ban that user in every active group where the bot is
+present.
+
+## Requirements and setup
+
+- Python 3.11 or newer.
+- A Telegram bot created with [@BotFather](https://t.me/BotFather).
+- An OpenCode Zen API key with access to the configured Jev model.
+
+1. Create the bot with BotFather and keep its token private.
+2. Add the bot to each group as an administrator. Grant it permission to ban or
+   restrict members and to send group messages, so it can moderate users and
+   report each group's outcome. The bot tracks groups from its membership
+   updates and observed group messages.
+3. Install the project:
+
+   ```sh
+   python -m pip install -e .
+   ```
+
+4. Set the required environment variables `BOT_TOKEN` and `OPENCODE_API_KEY`.
+   For local development, they can go in a `.env` file in the project root;
+   `.env` is git-ignored. In deployment, use the platform's secret manager or
+   environment configuration instead. Never commit real credentials.
+5. Set `DB_PATH` to a writable location on persistent storage. The default is
+   `./data/bot.sqlite3`; the bot creates the parent directory, but the storage
+   must survive restarts. Use one running bot instance with this SQLite setup.
+6. Start long polling:
+
+   ```sh
+   python -m telegram_spam_bot.main
+   ```
+
+7. Run the tests:
+
+   ```sh
+   python -m pytest -q
+   ```
+
+### Configuration
+
+| Variable | Required | Default / meaning |
+| --- | --- | --- |
+| `BOT_TOKEN` | Yes | Telegram bot token from BotFather. |
+| `OPENCODE_API_KEY` | Yes | OpenCode Zen API key. |
+| `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (must use HTTPS). |
+| `JEV_MODEL` | No | `jev-1.13`. |
+| `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
+| `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. |
+| `SPAM_THRESHOLD` | No | `0.90`; a ban is attempted only when probability is strictly greater. |
+| `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
+| `LOG_LEVEL` | No | `INFO`. |
+
+Only non-empty text messages and captions from eligible human non-admin group
+members are classified. A Jev failure is fail-open: the message is not banned
+for that failure, and the failed call does not use one of the user's successful
+analysis slots. Once spam is detected, later messages do not trigger further
+classification for that user.
+
+## Privacy and moderation behavior
+
+The text or caption being classified is sent to the configured Jev endpoint.
+It is sent without Telegram user IDs, group IDs, or group names. Review the
+current OpenCode Zen and provider privacy/retention terms before enabling the
+bot in a group, and inform group members that message content is processed by
+an external service.
+
+The bot does not persist or log message bodies, captions, or authorization
+secrets. SQLite stores operational metadata needed for moderation: Telegram
+user/group IDs, group registration metadata, global message/analysis counters,
+the numeric spam probability, and per-group ban/notice outcomes and safe error
+codes. Keep the database and its backups access-controlled. Logs contain
+technical error categories, not request or message content.
+
+When a probability exceeds the threshold, the bot attempts
+`banChatMember(chat_id, user_id, revoke_messages=True)` for every active group
+and sends a separate outcome notice in each group where sending is permitted.
+Ban and notice results are recorded independently; Telegram calls and SQLite
+cannot provide exactly-once delivery if the process stops mid-operation.
+Telegram only supports revoking messages in its recent-history window (up to
+48 hours); `revoke_messages=True` cannot remove older messages.

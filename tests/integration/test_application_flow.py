@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+from collections import defaultdict
+
+import pytest
+from aiogram.exceptions import TelegramForbiddenError
+
+from telegram_spam_bot.config import Settings
+from telegram_spam_bot.repositories import (
+    GroupRepository,
+    ModerationRepository,
+    UserRepository,
+)
+from telegram_spam_bot.services.message_processor import MessageProcessor
+from telegram_spam_bot.services.moderation import ModerationService
+
+
+class FakeJev:
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    async def classify(self, text):
+        self.calls.append(text)
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+class FakeTelegramBot:
+    def __init__(self):
+        self.bans = []
+        self.notices = []
+        self.ban_errors = defaultdict(list)
+        self.notice_errors = defaultdict(list)
+
+    async def ban_chat_member(self, chat_id, user_id, revoke_messages=True):
+        self.bans.append((chat_id, user_id, revoke_messages))
+        errors = self.ban_errors[chat_id]
+        if errors:
+            raise errors.pop(0)
+
+    async def send_message(self, chat_id, text):
+        self.notices.append((chat_id, text))
+        errors = self.notice_errors[chat_id]
+        if errors:
+            raise errors.pop(0)
+
+
+def settings() -> Settings:
+    return Settings(
+        bot_token="",
+        opencode_api_key="",
+        jev_endpoint="https://example.invalid/jev",
+        jev_model="test-model",
+        db_path="unused-by-this-test",
+        classify_first_n=3,
+        spam_threshold=0.90,
+        jev_timeout_seconds=1,
+        log_level="CRITICAL",
+    )
+
+
+async def compose(database, jev, bot):
+    groups = GroupRepository(database)
+    users = UserRepository(database)
+    attempts = ModerationRepository(database)
+    moderation = ModerationService(bot, groups, users, attempts)
+    processor = MessageProcessor(users, groups, jev, moderation, settings())
+    return groups, users, attempts, processor
+
+
+@pytest.mark.asyncio
+async def test_three_successful_analyses_trigger_global_moderation_without_saving_text(
+    database,
+):
+    active_ids = {-1001, -1002}
+    inactive_id = -1003
+    user_id = 73
+    messages = ["ordinary-flow-body-a", "ordinary-flow-body-b", "spam-flow-body-c"]
+    jev = FakeJev([0.12, 0.31, 0.97])
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    for chat_id in active_ids:
+        await groups.set_membership(chat_id, None, "supergroup", "member", True)
+    await groups.set_membership(inactive_id, None, "group", "left", False)
+
+    results = [
+        await processor.process(chat_id, "supergroup", None, user_id, text)
+        for chat_id, text in zip((-1001, -1002, -1001), messages)
+    ]
+    fourth = await processor.process(-1002, "supergroup", None, user_id, "fourth-body")
+
+    counters = await users.get(user_id)
+    assert (counters.eligible_message_count, counters.successful_analysis_count) == (
+        3,
+        3,
+    )
+    assert [result.status for result in results] == [
+        "not_spam",
+        "not_spam",
+        "spam_detected",
+    ]
+    assert fourth.status == "spam_detected"
+    assert jev.calls == messages
+    assert {chat_id for chat_id, _, _ in bot.bans} == active_ids
+    assert set(bot.bans) == {(chat_id, user_id, True) for chat_id in active_ids}
+    assert {chat_id for chat_id, _ in bot.notices} == active_ids
+    assert all("48" in text for _, text in bot.notices)
+    assert all(inactive_id != chat_id for chat_id, _, _ in bot.bans)
+
+    saved = []
+    for table in ("groups", "users", "moderation_attempts"):
+        rows = await (await database.execute(f"SELECT * FROM {table}")).fetchall()
+        saved.extend(tuple(row) for row in rows)
+    serialized = repr(saved)
+    for text in [*messages, "fourth-body"]:
+        assert text not in serialized
+    outcome_rows = await (
+        await database.execute(
+            "SELECT chat_id, ban_status, notice_status FROM moderation_attempts"
+        )
+    ).fetchall()
+    assert {
+        (row[0], row[1], row[2]) for row in outcome_rows
+    } == {(chat_id, "banned", "sent") for chat_id in active_ids}
+    assert await attempts.list_pending() == []
+
+
+@pytest.mark.asyncio
+async def test_jev_timeout_fails_open_then_composed_moderation_records_group_failures(
+    database, caplog
+):
+    user_id = 74
+    timeout_message = "timeout-flow-private-body"
+    valid_message = "next-valid-spam-body"
+    jev = FakeJev([TimeoutError("timeout"), 0.97])
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    for chat_id in (-1001, -1002):
+        await groups.set_membership(chat_id, None, "supergroup", "member", True)
+    bot.ban_errors[-1001].append(
+        TelegramForbiddenError(None, "not enough rights")
+    )
+    bot.notice_errors[-1002].append(
+        TelegramForbiddenError(None, "bot cannot send messages")
+    )
+
+    failed = await processor.process(
+        -1001, "supergroup", None, user_id, timeout_message
+    )
+    assert failed.status == "jevs_error"
+    assert failed.classified is False
+    assert bot.bans == []
+    assert await attempts.list_pending() == []
+    assert (await users.get(user_id)).successful_analysis_count == 0
+
+    detected = await processor.process(
+        -1002, "supergroup", None, user_id, valid_message
+    )
+
+    assert detected.status == "spam_detected"
+    assert detected.probability == 0.97
+    assert jev.calls == [timeout_message, valid_message]
+    assert {chat_id for chat_id, _, _ in bot.bans} == {-1001, -1002}
+    assert all(revoke_messages for _, _, revoke_messages in bot.bans)
+    assert {chat_id for chat_id, _ in bot.notices} == {-1001, -1002}
+    assert (await users.get(user_id)).successful_analysis_count == 1
+    outcome_rows = await (
+        await database.execute(
+            "SELECT chat_id, ban_status, notice_status, last_error "
+            "FROM moderation_attempts"
+        )
+    ).fetchall()
+    assert {
+        (row[0], row[1], row[2], row[3]) for row in outcome_rows
+    } == {
+        (
+            -1001,
+            "permissions_insufficient",
+            "sent",
+            "telegram_permissions_insufficient",
+        ),
+        (-1002, "banned", "terminal_failed", "telegram_permissions_insufficient"),
+    }
+    counters = await users.get(user_id)
+    assert counters.eligible_message_count == 2
+    saved = []
+    for table in ("groups", "users", "moderation_attempts"):
+        rows = await (await database.execute(f"SELECT * FROM {table}")).fetchall()
+        saved.extend(tuple(row) for row in rows)
+    serialized = repr(saved)
+    assert timeout_message not in serialized
+    assert valid_message not in serialized
+    assert await attempts.list_pending() == []
+    assert timeout_message not in caplog.text
+    assert valid_message not in caplog.text
