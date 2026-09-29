@@ -83,3 +83,24 @@ Ban and notice results are recorded independently; Telegram calls and SQLite
 cannot provide exactly-once delivery if the process stops mid-operation.
 Telegram only supports revoking messages in its recent-history window (up to
 48 hours); `revoke_messages=True` cannot remove older messages.
+
+## License
+
+Copyright (C) 2026 Daniel Altea Carmona.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
+details.
+
+You should have received a copy of the license along with this program; it is
+in [LICENSE](LICENSE). If not, see <https://www.gnu.org/licenses/>.
+
+Because the bot is operated as a network service, section 13 of the license
+applies: if you run a modified version, you must offer its users access to the
+corresponding source of your version.
