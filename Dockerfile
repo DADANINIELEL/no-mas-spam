@@ -15,10 +15,6 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY src ./src
 RUN uv sync --locked --no-dev \
-    && useradd --system --user-group --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir -p /data \
-    && chown app:app /data
-
-USER app
+    && mkdir -p /data
 
 CMD ["uv", "run", "--locked", "--no-sync", "python", "-m", "telegram_spam_bot.main"]
