@@ -1,0 +1,138 @@
+"""Per-user, per-group ban and notice recovery state."""
+
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Iterable
+
+import aiosqlite
+
+from telegram_spam_bot.db import database_lock
+from telegram_spam_bot.repositories.groups import Group
+
+
+BAN_STATUSES = frozenset(
+    {
+        "pending",
+        "banned",
+        "permissions_insufficient",
+        "retryable_error",
+        "terminal_error",
+    }
+)
+NOTICE_STATUSES = frozenset({"pending", "sent", "failed"})
+MAX_ERROR_LENGTH = 512
+
+
+@dataclass(frozen=True)
+class ModerationAttempt:
+    user_id: int
+    chat_id: int
+    ban_status: str
+    notice_status: str
+    last_error: str | None
+    updated_at: str
+
+
+class ModerationRepository:
+    def __init__(self, database: aiosqlite.Connection):
+        self._database = database
+
+    async def seed_attempts(self, user_id: int, groups: Iterable[Group]) -> None:
+        """Create pending work once for each detected-user/active-group pair."""
+        async with database_lock(self._database):
+            await self._database.execute("BEGIN IMMEDIATE")
+            try:
+                await self._database.execute(
+                    "INSERT INTO users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+                    (user_id,),
+                )
+                now = _utc_now()
+                for group in groups:
+                    await self._database.execute(
+                        """
+                        INSERT INTO moderation_attempts
+                            (user_id, chat_id, ban_status, notice_status, updated_at)
+                        VALUES (?, ?, 'pending', 'pending', ?)
+                        ON CONFLICT(user_id, chat_id) DO NOTHING
+                        """,
+                        (user_id, group.chat_id, now),
+                    )
+                await self._database.commit()
+            except BaseException:
+                await self._database.rollback()
+                raise
+
+    async def set_ban_status(
+        self, user_id: int, chat_id: int, status: str, error: str | None = None
+    ) -> None:
+        if status not in BAN_STATUSES:
+            raise ValueError("unsupported ban status")
+        await self._set_status("ban_status", status, user_id, chat_id, error)
+
+    async def set_notice_status(
+        self, user_id: int, chat_id: int, status: str, error: str | None = None
+    ) -> None:
+        if status not in NOTICE_STATUSES:
+            raise ValueError("unsupported notice status")
+        await self._set_status("notice_status", status, user_id, chat_id, error)
+
+    async def list_pending(self) -> list[ModerationAttempt]:
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                """
+                SELECT user_id, chat_id, ban_status, notice_status, last_error, updated_at
+                FROM moderation_attempts
+                WHERE ban_status IN ('pending', 'retryable_error')
+                   OR notice_status IN ('pending', 'failed')
+                ORDER BY user_id, chat_id
+                """
+            )
+            rows = await cursor.fetchall()
+        return [
+            ModerationAttempt(
+                user_id=row["user_id"],
+                chat_id=row["chat_id"],
+                ban_status=row["ban_status"],
+                notice_status=row["notice_status"],
+                last_error=row["last_error"],
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+
+    async def _set_status(
+        self,
+        column: str,
+        status: str,
+        user_id: int,
+        chat_id: int,
+        error: str | None,
+    ) -> None:
+        bounded_error = _bounded_error(error)
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                f"""
+                UPDATE moderation_attempts
+                SET {column} = ?, last_error = ?, updated_at = ?
+                WHERE user_id = ? AND chat_id = ?
+                """,
+                (status, bounded_error, _utc_now(), user_id, chat_id),
+            )
+        if cursor.rowcount == 0:
+            raise KeyError("moderation attempt does not exist")
+
+
+def _bounded_error(error: str | None) -> str | None:
+    if error is None:
+        return None
+    if not isinstance(error, str):
+        raise TypeError("error must be a string or None")
+    # Callers should pass technical codes/reasons only, never message content/secrets.
+    redacted = re.sub(r"(?i)(authorization\s*:\s*)[^\r\n]+", r"\1[REDACTED]", error)
+    redacted = re.sub(r"(?i)(\bbearer\s+)[^\s,;]+", r"\1[REDACTED]", redacted)
+    return redacted[:MAX_ERROR_LENGTH]
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()

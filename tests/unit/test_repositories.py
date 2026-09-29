@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from telegram_spam_bot.db import open_database
+from telegram_spam_bot.repositories import (
+    GroupRepository,
+    ModerationRepository,
+    UserRepository,
+)
+
+
+@pytest.mark.asyncio
+async def test_open_database_creates_parent_and_configures_sqlite(database_path):
+    database = await open_database(database_path)
+    try:
+        assert database_path.exists()
+        foreign_keys = await (await database.execute("PRAGMA foreign_keys")).fetchone()
+        assert tuple(foreign_keys) == (1,)
+        journal_mode = await (await database.execute("PRAGMA journal_mode")).fetchone()
+        assert str(journal_mode[0]).lower() == "wal"
+        timeout = await (await database.execute("PRAGMA busy_timeout")).fetchone()
+        assert 0 < timeout[0] <= 10_000
+    finally:
+        await database.close()
+
+
+@pytest.mark.asyncio
+async def test_user_counts_are_global_and_survive_reopen(database, database_path):
+    users = UserRepository(database)
+    await users.record_eligible_message(42)
+    counted = await users.record_analysis(42, 0.12)
+    assert counted.eligible_message_count == 1
+    assert counted.successful_analysis_count == 1
+
+    await database.close()
+    reopened = await open_database(database_path)
+    try:
+        saved = await UserRepository(reopened).get(42)
+        assert saved.eligible_message_count == 1
+        assert saved.successful_analysis_count == 1
+        assert saved.spam_probability == 0.12
+    finally:
+        await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_user_counter_writes_share_atomic_connection_transactions(
+    database,
+):
+    users = UserRepository(database)
+    await asyncio.gather(
+        *(users.record_eligible_message(user_id) for user_id in range(1, 9))
+    )
+
+    for user_id in range(1, 9):
+        saved = await users.get(user_id)
+        assert saved.eligible_message_count == 1
+
+
+@pytest.mark.asyncio
+async def test_user_analysis_and_spam_detection_store_only_numeric_state(database):
+    users = UserRepository(database)
+    await users.record_eligible_message(7)
+    await users.record_analysis(7, 0.94)
+    await users.mark_spam_detected(7, 0.94)
+
+    saved = await users.get(7)
+    assert saved.spam_probability == 0.94
+    assert saved.spam_detected_at is not None
+    columns = await (await database.execute("PRAGMA table_info(users)")).fetchall()
+    assert {column[1] for column in columns} == {
+        "user_id",
+        "eligible_message_count",
+        "successful_analysis_count",
+        "spam_probability",
+        "spam_detected_at",
+    }
+    assert await users.get(999) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "is_member", "active"),
+    [
+        ("member", False, True),
+        ("administrator", False, True),
+        ("restricted", True, True),
+        ("restricted", False, False),
+        ("left", True, False),
+        ("kicked", True, False),
+    ],
+)
+async def test_membership_updates_active_groups(database, status, is_member, active):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, "Example", "supergroup", status, is_member)
+
+    listed = await groups.list_active()
+    assert [group.chat_id for group in listed] == ([-1001] if active else [])
+
+
+@pytest.mark.asyncio
+async def test_observed_group_updates_metadata_without_reactivating_inactive_group(
+    database,
+):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1002, "Old title", "group", "left", False)
+    await groups.upsert_observed(-1002, "New title", "supergroup")
+
+    saved = await (await database.execute(
+        "SELECT title, chat_type, is_active FROM groups WHERE chat_id = ?", (-1002,)
+    )).fetchone()
+    assert tuple(saved) == ("New title", "supergroup", 0)
+    assert await groups.list_active() == []
+
+
+@pytest.mark.asyncio
+async def test_observed_group_creates_active_row_with_nullable_title(database):
+    groups = GroupRepository(database)
+    await groups.upsert_observed(-1003, None, "group")
+
+    saved = (await groups.list_active())[0]
+    assert saved.chat_id == -1003
+    assert saved.title is None
+    assert saved.chat_type == "group"
+
+
+@pytest.mark.asyncio
+async def test_pending_attempts_are_unique_per_user_and_group(database, groups):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(42, groups)
+    await moderation.seed_attempts(42, groups)
+
+    assert len(await moderation.list_pending()) == len(groups)
+
+
+@pytest.mark.asyncio
+async def test_pending_attempt_filter_keeps_notice_work_after_permanent_ban_failure(
+    database, groups
+):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(42, groups)
+    await moderation.set_ban_status(42, groups[0].chat_id, "permissions_insufficient")
+    await moderation.set_notice_status(42, groups[0].chat_id, "pending")
+    await moderation.set_ban_status(42, groups[1].chat_id, "terminal_error")
+    await moderation.set_notice_status(42, groups[1].chat_id, "sent")
+
+    pending = await moderation.list_pending()
+    assert [(attempt.user_id, attempt.chat_id) for attempt in pending] == [
+        (42, groups[0].chat_id)
+    ]
+    assert pending[0].ban_status == "permissions_insufficient"
+    assert pending[0].notice_status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_retryable_ban_or_failed_notice_remains_pending(database, groups):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(43, groups)
+    await moderation.set_ban_status(
+        43, groups[0].chat_id, "retryable_error", "temporary"
+    )
+    await moderation.set_notice_status(43, groups[0].chat_id, "sent")
+    await moderation.set_ban_status(43, groups[1].chat_id, "banned")
+    await moderation.set_notice_status(43, groups[1].chat_id, "failed", "send failed")
+
+    pending = await moderation.list_pending()
+    assert [attempt.chat_id for attempt in pending] == [
+        groups[0].chat_id,
+        groups[1].chat_id,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_moderation_error_is_bounded_and_authorization_secret_is_redacted(
+    database, groups
+):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(45, groups)
+    await moderation.set_ban_status(
+        45,
+        groups[0].chat_id,
+        "retryable_error",
+        "Authorization: Bearer top-secret-value " + "x" * 600,
+    )
+
+    saved = (await moderation.list_pending())[0]
+    assert "top-secret-value" not in saved.last_error
+    assert len(saved.last_error) <= 512
+
+
+@pytest.mark.asyncio
+async def test_pending_attempts_survive_database_reopen(
+    database, database_path, groups
+):
+    moderation = ModerationRepository(database)
+    await moderation.seed_attempts(44, groups)
+    await moderation.set_ban_status(
+        44, groups[0].chat_id, "retryable_error", "temporary"
+    )
+
+    await database.close()
+    reopened = await open_database(database_path)
+    try:
+        pending = await ModerationRepository(reopened).list_pending()
+        assert [(attempt.user_id, attempt.chat_id) for attempt in pending] == [
+            (44, groups[0].chat_id),
+            (44, groups[1].chat_id),
+        ]
+    finally:
+        await reopened.close()
