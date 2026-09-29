@@ -227,6 +227,45 @@ async def test_response_payload_network_error_is_retried():
 
 
 @pytest.mark.asyncio
+async def test_transient_http_response_context_exits_before_retry_sleep():
+    class Response:
+        def __init__(self, status, result=None):
+            self.status = status
+            self.result = result
+            self.exited = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            self.exited = True
+
+        async def json(self):
+            return self.result
+
+    class Session:
+        def __init__(self):
+            self.responses = [Response(503), Response(200, valid_response())]
+
+        def post(self, *_args, **_kwargs):
+            return self.responses.pop(0)
+
+    session = Session()
+    first_response = session.responses[0]
+
+    async def check_released_before_sleep(seconds):
+        assert seconds == 0.5
+        assert first_response.exited is True
+
+    client = JevClient(
+        session, make_settings(), sleep_func=check_released_before_sleep
+    )
+
+    assert await client.classify(MESSAGE) == 0.97
+    assert first_response.exited is True
+
+
+@pytest.mark.asyncio
 async def test_custom_endpoint_and_model_are_used():
     endpoint = "https://custom.example.test/classifier"
     async with aiohttp.ClientSession() as session:

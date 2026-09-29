@@ -25,11 +25,12 @@ ProcessStatus = Literal[
 class ProcessResult:
     status: ProcessStatus
     probability: float | None = None
+    classified_this_call: bool = False
 
     @property
     def classified(self) -> bool:
         """Whether Jev returned a validated probability for this result."""
-        return self.probability is not None
+        return self.classified_this_call
 
 
 class Classifier(Protocol):
@@ -124,11 +125,11 @@ class MessageProcessor:
                 logger.warning("Jev classification failed (%s)", type(error).__name__)
                 return ProcessResult("jevs_error")
 
-            await self._users.record_analysis(user_id, probability)
             if probability > self._settings.spam_threshold:
                 await self._moderation.ban_everywhere(user_id, probability)
-                return ProcessResult("spam_detected", probability)
-            return ProcessResult("not_spam", probability)
+                return ProcessResult("spam_detected", probability, True)
+            await self._users.record_analysis(user_id, probability)
+            return ProcessResult("not_spam", probability, True)
 
 
 def _validated_probability(value: object) -> float:

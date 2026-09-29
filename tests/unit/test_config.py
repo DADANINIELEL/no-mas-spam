@@ -3,6 +3,11 @@ import pytest
 from telegram_spam_bot.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def isolate_dotenv_loading(monkeypatch):
+    monkeypatch.setattr("telegram_spam_bot.config.load_dotenv", lambda: None)
+
+
 def _set_required_settings(monkeypatch):
     monkeypatch.setenv("BOT_TOKEN", "123:test")
     monkeypatch.setenv("OPENCODE_API_KEY", "zen-test")
@@ -33,6 +38,14 @@ def test_rejects_missing_required_secrets_without_exposing_values(monkeypatch, n
 
     assert "123:test" not in str(error.value)
     assert "zen-test" not in str(error.value)
+
+
+def test_missing_secret_is_independent_of_dotenv_contents(monkeypatch):
+    monkeypatch.delenv("BOT_TOKEN", raising=False)
+    monkeypatch.delenv("OPENCODE_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="BOT_TOKEN"):
+        Settings.from_env()
 
 
 def test_rejects_out_of_range_threshold_without_exposing_value(monkeypatch):

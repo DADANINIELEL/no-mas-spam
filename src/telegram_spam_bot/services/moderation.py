@@ -55,9 +55,10 @@ class ModerationService:
 
     async def ban_everywhere(self, user_id: int, spam_probability: float) -> None:
         """Persist a spam detection and process one attempt per active group."""
-        await self._users.mark_spam_detected(user_id, spam_probability)
         active_groups = await self._groups.list_active()
-        await self._attempts.seed_attempts(user_id, active_groups)
+        await self._attempts.record_spam_detection(
+            user_id, spam_probability, active_groups
+        )
         active_chat_ids = {group.chat_id for group in active_groups}
 
         pending = await self._attempts.list_pending()

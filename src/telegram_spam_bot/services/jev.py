@@ -45,6 +45,7 @@ class JevClient:
         }
 
         for attempt in range(2):
+            retry_after_response = False
             try:
                 async with self._session.post(
                     self._settings.jev_endpoint,
@@ -57,22 +58,25 @@ class JevClient:
                 ) as response:
                     if response.status == 429 or response.status >= 500:
                         if attempt == 0:
-                            await self._sleep(0.5)
-                            continue
+                            retry_after_response = True
+                        else:
+                            raise JevError("Jev request failed")
+                    elif response.status < 200 or response.status >= 300:
                         raise JevError("Jev request failed")
-                    if response.status < 200 or response.status >= 300:
-                        raise JevError("Jev request failed")
+                    else:
+                        try:
+                            result = await response.json()
+                        except (
+                            aiohttp.ContentTypeError,
+                            json.JSONDecodeError,
+                            UnicodeDecodeError,
+                        ):
+                            raise JevError("Jev returned an invalid response") from None
 
-                    try:
-                        result = await response.json()
-                    except (
-                        aiohttp.ContentTypeError,
-                        json.JSONDecodeError,
-                        UnicodeDecodeError,
-                    ):
-                        raise JevError("Jev returned an invalid response") from None
-
-                    return self._extract_probability(result)
+                        return self._extract_probability(result)
+                if retry_after_response:
+                    await self._sleep(0.5)
+                    continue
             except JevError:
                 raise
             except (aiohttp.ClientError, asyncio.TimeoutError, OSError):

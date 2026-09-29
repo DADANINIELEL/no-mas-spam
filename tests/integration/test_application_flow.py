@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections import defaultdict
 
 import pytest
@@ -125,6 +126,79 @@ async def test_three_successful_analyses_trigger_global_moderation_without_savin
     assert {
         (row[0], row[1], row[2]) for row in outcome_rows
     } == {(chat_id, "banned", "sent") for chat_id in active_ids}
+    assert await attempts.list_pending() == []
+
+
+@pytest.mark.asyncio
+async def test_detection_and_attempts_commit_atomically_before_telegram_and_resume(
+    database,
+):
+    user_id = 75
+    jev = FakeJev([0.97])
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    for chat_id in (-1001, -1002):
+        await groups.set_membership(chat_id, None, "supergroup", "member", True)
+    await groups.set_membership(-1003, None, "group", "left", False)
+
+    async def cancel_first_ban(chat_id, user_id, revoke_messages=True):
+        bot.bans.append((chat_id, user_id, revoke_messages))
+        raise asyncio.CancelledError
+
+    bot.ban_chat_member = cancel_first_ban
+    statements = []
+    await database.set_trace_callback(statements.append)
+
+    with pytest.raises(asyncio.CancelledError):
+        await processor.process(-1001, "supergroup", None, user_id, "spam body")
+
+    await database.set_trace_callback(None)
+    counters = await users.get(user_id)
+    assert counters.successful_analysis_count == 1
+    assert counters.spam_probability == 0.97
+    assert counters.spam_detected_at is not None
+    assert {
+        (attempt.user_id, attempt.chat_id)
+        for attempt in await attempts.list_pending()
+    } == {(user_id, -1001), (user_id, -1002)}
+    assert [statement.upper() for statement in statements].count(
+        "BEGIN IMMEDIATE"
+    ) == 2
+    assert [statement.upper() for statement in statements].count("COMMIT") == 2
+
+    bot.ban_chat_member = FakeTelegramBot.ban_chat_member.__get__(bot)
+    await ModerationService(
+        bot, groups, users, attempts
+    ).resume_pending()
+
+    assert jev.calls == ["spam body"]
+    assert {chat_id for chat_id, _, _ in bot.bans} == {-1001, -1002}
+    assert {chat_id for chat_id, _ in bot.notices} == {-1001, -1002}
+    assert await attempts.list_pending() == []
+
+
+@pytest.mark.asyncio
+async def test_four_non_spam_messages_enforce_composed_successful_analysis_limit(database):
+    jev = FakeJev([0.1, 0.2, 0.3])
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    await groups.set_membership(-1001, None, "supergroup", "member", True)
+
+    results = [
+        await processor.process(-1001, "supergroup", None, 76, f"normal {i}")
+        for i in range(4)
+    ]
+
+    assert [result.status for result in results] == [
+        "not_spam",
+        "not_spam",
+        "not_spam",
+        "ignored_limit",
+    ]
+    assert jev.calls == ["normal 0", "normal 1", "normal 2"]
+    assert (await users.get(76)).successful_analysis_count == 3
+    assert bot.bans == []
+    assert bot.notices == []
     assert await attempts.list_pending() == []
 
 

@@ -249,3 +249,24 @@ async def test_empty_text_and_invalid_chat_type_are_not_counted(database):
         await processor.process(-1001, "group", None, 42, " \n ")
 
     assert await users.get(42) is None
+
+
+@pytest.mark.asyncio
+async def test_already_flagged_user_is_not_classified_by_this_invocation(database):
+    users = UserRepository(database)
+    await users.mark_spam_detected(99, 0.97)
+    classifier = FakeClassifier([])
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(),
+    )
+
+    result = await processor.process(-1001, "group", None, 99, "later message")
+
+    assert result.status == "spam_detected"
+    assert result.probability == 0.97
+    assert result.classified is False
+    assert classifier.calls == []

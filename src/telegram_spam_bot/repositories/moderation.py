@@ -1,5 +1,6 @@
 """Per-user, per-group ban and notice recovery state."""
 
+import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -61,6 +62,54 @@ class ModerationRepository:
                     (user_id,),
                 )
                 now = _utc_now()
+                for group in groups:
+                    await self._database.execute(
+                        """
+                        INSERT INTO moderation_attempts
+                            (user_id, chat_id, ban_status, notice_status, updated_at)
+                        VALUES (?, ?, 'pending', 'pending', ?)
+                        ON CONFLICT(user_id, chat_id) DO NOTHING
+                        """,
+                        (user_id, group.chat_id, now),
+                    )
+                await self._database.commit()
+            except BaseException:
+                await self._database.rollback()
+                raise
+
+    async def record_spam_detection(
+        self,
+        user_id: int,
+        spam_probability: float,
+        groups: Iterable[Group],
+    ) -> None:
+        """Atomically persist the successful spam analysis and its group work."""
+        try:
+            probability = float(spam_probability)
+        except (TypeError, ValueError):
+            raise ValueError(
+                "spam_probability must be a number between 0 and 1"
+            ) from None
+        if not math.isfinite(probability) or not 0 <= probability <= 1:
+            raise ValueError("spam_probability must be a number between 0 and 1")
+
+        async with database_lock(self._database):
+            await self._database.execute("BEGIN IMMEDIATE")
+            try:
+                await self._database.execute(
+                    "INSERT INTO users (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING",
+                    (user_id,),
+                )
+                now = _utc_now()
+                await self._database.execute(
+                    """
+                    UPDATE users
+                    SET successful_analysis_count = successful_analysis_count + 1,
+                        spam_probability = ?, spam_detected_at = ?
+                    WHERE user_id = ?
+                    """,
+                    (probability, now, user_id),
+                )
                 for group in groups:
                     await self._database.execute(
                         """
