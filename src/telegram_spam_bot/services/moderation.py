@@ -1,5 +1,6 @@
 """Per-group Telegram moderation with persisted restart recovery."""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -43,11 +44,14 @@ class ModerationService:
         groups: GroupRepository,
         users: UserRepository,
         attempts: ModerationRepository,
+        *,
+        sleep_func: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._bot = bot
         self._groups = groups
         self._users = users
         self._attempts = attempts
+        self._sleep = sleep_func
 
     async def ban_everywhere(self, user_id: int, spam_probability: float) -> None:
         """Persist a spam detection and process one attempt per active group."""
@@ -80,7 +84,8 @@ class ModerationService:
                     chat_id=attempt.chat_id,
                     user_id=attempt.user_id,
                     revoke_messages=True,
-                )
+                ),
+                self._sleep,
             )
             if failure is None:
                 ban_status = "banned"
@@ -95,7 +100,8 @@ class ModerationService:
         if attempt.notice_status in {"pending", "failed"}:
             text = _notice_text(attempt.user_id, ban_status)
             failure = await _call_with_one_retry(
-                lambda: self._bot.send_message(chat_id=attempt.chat_id, text=text)
+                lambda: self._bot.send_message(chat_id=attempt.chat_id, text=text),
+                self._sleep,
             )
             if failure is None:
                 await self._attempts.set_notice_status(
@@ -105,13 +111,14 @@ class ModerationService:
                 await self._attempts.set_notice_status(
                     attempt.user_id,
                     attempt.chat_id,
-                    "failed",
-                    "notice_delivery_error",
+                    "failed" if failure.retryable else "terminal_failed",
+                    failure.error_code,
                 )
 
 
 async def _call_with_one_retry(
     operation: Callable[[], Awaitable[object]],
+    sleep_func: Callable[[float], Awaitable[None]],
 ) -> _Failure | None:
     for attempt in range(2):
         try:
@@ -121,6 +128,8 @@ async def _call_with_one_retry(
             failure = _classify_error(error)
             if not failure.retryable or attempt == 1:
                 return failure
+            if isinstance(error, TelegramRetryAfter):
+                await sleep_func(error.retry_after)
     return _Failure("retryable_error", "unknown_error", True)
 
 

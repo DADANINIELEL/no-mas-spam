@@ -20,7 +20,7 @@ BAN_STATUSES = frozenset(
         "terminal_error",
     }
 )
-NOTICE_STATUSES = frozenset({"pending", "sent", "failed"})
+NOTICE_STATUSES = frozenset({"pending", "sent", "failed", "terminal_failed"})
 ERROR_CODES = frozenset(
     {
         "telegram_api_error",

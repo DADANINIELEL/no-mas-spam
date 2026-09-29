@@ -40,9 +40,9 @@ class FakeBot:
             raise errors.pop(0)
 
 
-def telegram_error(error_type, message="test error"):
+def telegram_error(error_type, message="test error", retry_after=0):
     if error_type is TelegramRetryAfter:
-        return error_type(None, message, retry_after=0)
+        return error_type(None, message, retry_after=retry_after)
     return error_type(None, message)
 
 
@@ -109,6 +109,38 @@ async def test_failed_notice_does_not_interrupt_other_group_moderation(database)
     assert [(attempt.chat_id, attempt.ban_status, attempt.notice_status) for attempt in attempts] == [
         (-1001, "banned", "failed")
     ]
+    assert attempts[0].last_error == "telegram_network_error"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error_type", "error_message"),
+    [
+        (TelegramForbiddenError, "bot cannot send messages"),
+        (TelegramBadRequest, "chat not found"),
+    ],
+)
+async def test_non_retryable_notice_failure_is_terminal_and_not_retried_on_resume(
+    database, error_type, error_message
+):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, None, "group", "member", True)
+    bot = FakeBot()
+    bot.message_errors[-1001].append(
+        telegram_error(error_type, error_message)
+    )
+    moderation = ModerationRepository(database)
+    service = ModerationService(bot, groups, UserRepository(database), moderation)
+
+    await service.ban_everywhere(50, 0.99)
+
+    row = await (await database.execute(
+        "SELECT ban_status, notice_status FROM moderation_attempts "
+        "WHERE user_id = 50 AND chat_id = -1001"
+    )).fetchone()
+    assert tuple(row) == ("banned", "terminal_failed")
+    await service.resume_pending()
+    assert [chat_id for chat_id, _ in bot.messages] == [-1001]
 
 
 @pytest.mark.asyncio
@@ -187,6 +219,31 @@ async def test_transient_ban_error_is_retried_once_then_left_recoverable(
 
     assert bot.bans == [(-1001, 45, True), (-1001, 45, True)]
     assert (await moderation.list_pending())[0].ban_status == "retryable_error"
+
+
+@pytest.mark.asyncio
+async def test_retry_after_delay_is_honored_before_single_retry(database):
+    groups = GroupRepository(database)
+    await groups.set_membership(-1001, None, "group", "member", True)
+    bot = FakeBot()
+    bot.ban_errors[-1001].append(
+        telegram_error(TelegramRetryAfter, "rate limited", retry_after=7)
+    )
+    delays = []
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+
+    await ModerationService(
+        bot,
+        groups,
+        UserRepository(database),
+        ModerationRepository(database),
+        sleep_func=fake_sleep,
+    ).ban_everywhere(51, 0.99)
+
+    assert delays == [7]
+    assert bot.bans == [(-1001, 51, True), (-1001, 51, True)]
 
 
 @pytest.mark.asyncio

@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS moderation_attempts (
         )
     ),
     notice_status TEXT NOT NULL DEFAULT 'pending' CHECK (
-        notice_status IN ('pending', 'sent', 'failed')
+        notice_status IN ('pending', 'sent', 'failed', 'terminal_failed')
     ),
     last_error TEXT,
     updated_at TEXT NOT NULL,
@@ -65,10 +65,65 @@ async def open_database(path: Path) -> aiosqlite.Connection:
         await connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
         await connection.execute("PRAGMA journal_mode = WAL")
         await connection.executescript(_SCHEMA)
+        await _migrate_moderation_notice_status(connection)
         connection._telegram_spam_bot_lock = asyncio.Lock()
         return connection
     except BaseException:
         await connection.close()
+        raise
+
+
+async def _migrate_moderation_notice_status(
+    connection: aiosqlite.Connection,
+) -> None:
+    """Extend the notice status check on databases created by the old schema."""
+    cursor = await connection.execute(
+        "SELECT sql FROM sqlite_master "
+        "WHERE type = 'table' AND name = 'moderation_attempts'"
+    )
+    row = await cursor.fetchone()
+    if row is None or "'terminal_failed'" in row["sql"]:
+        return
+
+    await connection.execute("BEGIN IMMEDIATE")
+    try:
+        await connection.execute(
+            """
+            CREATE TABLE moderation_attempts_new (
+                user_id INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+                chat_id INTEGER NOT NULL REFERENCES groups(chat_id) ON DELETE CASCADE,
+                ban_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                    ban_status IN (
+                        'pending', 'banned', 'permissions_insufficient',
+                        'retryable_error', 'terminal_error'
+                    )
+                ),
+                notice_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                    notice_status IN (
+                        'pending', 'sent', 'failed', 'terminal_failed'
+                    )
+                ),
+                last_error TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, chat_id)
+            )
+            """
+        )
+        await connection.execute(
+            """
+            INSERT INTO moderation_attempts_new
+                (user_id, chat_id, ban_status, notice_status, last_error, updated_at)
+            SELECT user_id, chat_id, ban_status, notice_status, last_error, updated_at
+            FROM moderation_attempts
+            """
+        )
+        await connection.execute("DROP TABLE moderation_attempts")
+        await connection.execute(
+            "ALTER TABLE moderation_attempts_new RENAME TO moderation_attempts"
+        )
+        await connection.commit()
+    except BaseException:
+        await connection.rollback()
         raise
 
 

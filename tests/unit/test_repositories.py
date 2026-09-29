@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+import aiosqlite
 import pytest
 
 from telegram_spam_bot.db import open_database
@@ -228,3 +229,57 @@ async def test_pending_attempts_survive_database_reopen(
         ]
     finally:
         await reopened.close()
+
+
+@pytest.mark.asyncio
+async def test_open_database_migrates_legacy_notice_status_constraint(database_path):
+    database_path.parent.mkdir(parents=True)
+    legacy = await aiosqlite.connect(database_path)
+    await legacy.executescript(
+        """
+        CREATE TABLE users (user_id INTEGER PRIMARY KEY);
+        CREATE TABLE groups (chat_id INTEGER PRIMARY KEY);
+        CREATE TABLE moderation_attempts (
+            user_id INTEGER NOT NULL REFERENCES users(user_id),
+            chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+            ban_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                ban_status IN (
+                    'pending', 'banned', 'permissions_insufficient',
+                    'retryable_error', 'terminal_error'
+                )
+            ),
+            notice_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                notice_status IN ('pending', 'sent', 'failed')
+            ),
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, chat_id)
+        );
+        INSERT INTO users (user_id) VALUES (71);
+        INSERT INTO groups (chat_id) VALUES (-7001);
+        INSERT INTO moderation_attempts
+            (user_id, chat_id, ban_status, notice_status, updated_at)
+        VALUES (71, -7001, 'banned', 'failed', '2026-09-29T00:00:00+00:00');
+        """
+    )
+    await legacy.commit()
+    await legacy.close()
+
+    migrated = await open_database(database_path)
+    try:
+        moderation = ModerationRepository(migrated)
+        await moderation.set_notice_status(
+            71, -7001, "terminal_failed", "telegram_permissions_insufficient"
+        )
+        saved = await (await migrated.execute(
+            "SELECT ban_status, notice_status, last_error "
+            "FROM moderation_attempts WHERE user_id = 71 AND chat_id = -7001"
+        )).fetchone()
+        assert tuple(saved) == (
+            "banned",
+            "terminal_failed",
+            "telegram_permissions_insufficient",
+        )
+        assert await moderation.list_pending() == []
+    finally:
+        await migrated.close()
