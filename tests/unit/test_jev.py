@@ -1,0 +1,244 @@
+import aiohttp
+import pytest
+from aioresponses import aioresponses
+
+from telegram_spam_bot.config import Settings
+from telegram_spam_bot.services.jev import JevClient, JevError
+from telegram_spam_bot.services.prompts import SPAM_QUESTION
+
+
+ENDPOINT = "https://jev.example.test/v1/systemone"
+API_KEY = "zen-test-secret"
+MESSAGE = "mensaje privado que no debe aparecer en errores"
+
+
+def make_settings(**overrides):
+    values = {
+        "bot_token": "telegram-test-secret",
+        "opencode_api_key": API_KEY,
+        "jev_endpoint": ENDPOINT,
+        "jev_model": "jev-test-model",
+        "db_path": ":memory:",
+        "classify_first_n": 3,
+        "spam_threshold": 0.90,
+        "jev_timeout_seconds": 5.0,
+        "log_level": "INFO",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def valid_response(score=0.97):
+    return {
+        "model": "jev-test-model",
+        "answers": {"is_spam": {"type": "noul", "noul": score}},
+        "usage": {"input_tokens": 10, "output_tokens": 1},
+    }
+
+
+def requests_for(mocked, endpoint):
+    for (method, url), requests in mocked.requests.items():
+        if method == "POST" and str(url) == endpoint:
+            return requests
+    raise AssertionError(f"No POST request recorded for {endpoint}")
+
+
+@pytest.mark.asyncio
+async def test_classify_posts_expected_request_and_returns_noul_score():
+    settings = make_settings()
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, settings)
+
+            score = await client.classify(MESSAGE)
+
+            request = requests_for(mocked, ENDPOINT)[0]
+            assert request.kwargs["headers"]["Authorization"] == f"Bearer {API_KEY}"
+            assert request.kwargs["json"] == {
+                "model": "jev-test-model",
+                "state": MESSAGE,
+                "questions": {
+                    "is_spam": {"type": "noul", "question": SPAM_QUESTION}
+                },
+            }
+            assert score == 0.97
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"answers": {}},
+        {"answers": {"is_spam": {"type": "noul"}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": True}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": "0.97"}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": float("nan")}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": float("inf")}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": -0.01}}},
+        {"answers": {"is_spam": {"type": "noul", "noul": 1.01}}},
+    ],
+    ids=[
+        "missing-answer",
+        "missing-noul",
+        "boolean",
+        "string",
+        "nan",
+        "infinity",
+        "below-zero",
+        "above-one",
+    ],
+)
+@pytest.mark.asyncio
+async def test_classify_rejects_invalid_response_values_without_retry(body):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=body)
+            client = JevClient(session, make_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+@pytest.mark.asyncio
+async def test_classify_rejects_non_json_response_without_retry():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, body="not json", content_type="text/plain")
+            client = JevClient(session, make_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError) as error:
+                await client.classify(MESSAGE)
+
+            assert "not json" not in str(error.value)
+            assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+@pytest.mark.asyncio
+async def test_http_401_is_sanitized_and_not_retried():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=401, body=f"{MESSAGE} {API_KEY}")
+            client = JevClient(session, make_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError) as error:
+                await client.classify(MESSAGE)
+
+            assert MESSAGE not in str(error.value)
+            assert API_KEY not in str(error.value)
+            assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+async def no_sleep(_seconds):
+    raise AssertionError("sleep should not be called for non-retryable errors")
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+@pytest.mark.asyncio
+async def test_transient_http_status_gets_exactly_one_bounded_retry(status):
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=status, repeat=True)
+            client = JevClient(session, make_settings(), sleep_func=record_sleep)
+
+            with pytest.raises(JevError) as error:
+                await client.classify(MESSAGE)
+
+            assert MESSAGE not in str(error.value)
+            assert API_KEY not in str(error.value)
+            assert len(requests_for(mocked, ENDPOINT)) == 2
+            assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_network_error_gets_exactly_one_bounded_retry():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(
+                ENDPOINT,
+                exception=aiohttp.ClientConnectionError(f"{MESSAGE} {API_KEY}"),
+                repeat=True,
+            )
+            client = JevClient(session, make_settings(), sleep_func=record_sleep)
+
+            with pytest.raises(JevError) as error:
+                await client.classify(MESSAGE)
+
+            assert MESSAGE not in str(error.value)
+            assert API_KEY not in str(error.value)
+            assert len(requests_for(mocked, ENDPOINT)) == 2
+            assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_response_payload_network_error_is_retried():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    class Response:
+        status = 200
+
+        def __init__(self, result=None, error=None):
+            self.result = result
+            self.error = error
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def json(self):
+            if self.error:
+                raise self.error
+            return self.result
+
+    class Session:
+        def __init__(self):
+            self.responses = [
+                Response(error=aiohttp.ClientPayloadError("connection dropped")),
+                Response(result=valid_response()),
+            ]
+            self.calls = 0
+
+        def post(self, *_args, **_kwargs):
+            self.calls += 1
+            return self.responses.pop(0)
+
+    session = Session()
+    client = JevClient(session, make_settings(), sleep_func=record_sleep)
+
+    assert await client.classify(MESSAGE) == 0.97
+    assert session.calls == 2
+    assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_custom_endpoint_and_model_are_used():
+    endpoint = "https://custom.example.test/classifier"
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(endpoint, payload=valid_response())
+            client = JevClient(
+                session,
+                make_settings(jev_endpoint=endpoint, jev_model="custom-model"),
+            )
+
+            await client.classify(MESSAGE)
+
+            assert requests_for(mocked, endpoint)[0].kwargs["json"]["model"] == (
+                "custom-model"
+            )
