@@ -1,0 +1,140 @@
+"""Message eligibility, Jev classification, and spam moderation policy."""
+
+import asyncio
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+import logging
+import math
+from typing import AsyncIterator, Literal, Protocol
+
+from telegram_spam_bot.config import Settings
+from telegram_spam_bot.repositories import GroupRepository, UserRepository
+
+
+logger = logging.getLogger(__name__)
+
+ProcessStatus = Literal[
+    "ignored_limit",
+    "jevs_error",
+    "not_spam",
+    "spam_detected",
+]
+
+
+@dataclass(frozen=True)
+class ProcessResult:
+    status: ProcessStatus
+    probability: float | None = None
+
+    @property
+    def classified(self) -> bool:
+        """Whether Jev returned a validated probability for this result."""
+        return self.probability is not None
+
+
+class Classifier(Protocol):
+    async def classify(self, text: str) -> float: ...
+
+
+class Moderation(Protocol):
+    async def ban_everywhere(self, user_id: int, spam_probability: float) -> None: ...
+
+
+@dataclass
+class _LockEntry:
+    lock: asyncio.Lock
+    references: int = 0
+
+
+class _UserLockPool:
+    """Maintain one in-process serialization lock per currently active user."""
+
+    def __init__(self) -> None:
+        self._entries: dict[int, _LockEntry] = {}
+
+    @asynccontextmanager
+    async def hold(self, user_id: int) -> AsyncIterator[None]:
+        entry = self._entries.get(user_id)
+        if entry is None:
+            entry = _LockEntry(asyncio.Lock())
+            self._entries[user_id] = entry
+        entry.references += 1
+
+        acquired = False
+        try:
+            await entry.lock.acquire()
+            acquired = True
+            yield
+        finally:
+            if acquired:
+                entry.lock.release()
+            entry.references -= 1
+            if entry.references == 0 and self._entries.get(user_id) is entry:
+                del self._entries[user_id]
+
+
+class MessageProcessor:
+    """Apply the global first-successful-analyses policy for each user."""
+
+    def __init__(
+        self,
+        users: UserRepository,
+        groups: GroupRepository,
+        classifier: Classifier,
+        moderation: Moderation,
+        settings: Settings,
+    ) -> None:
+        self._users = users
+        self._groups = groups
+        self._classifier = classifier
+        self._moderation = moderation
+        self._settings = settings
+        self._user_locks = _UserLockPool()
+
+    async def process(
+        self,
+        chat_id: int,
+        chat_type: str,
+        title: str | None,
+        user_id: int,
+        text: str,
+    ) -> ProcessResult:
+        """Classify one handler-validated group message without retaining its text."""
+        if chat_type not in {"group", "supergroup"}:
+            raise ValueError("chat_type must be 'group' or 'supergroup'")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("text must be non-empty")
+
+        async with self._user_locks.hold(user_id):
+            existing = await self._users.get(user_id)
+            if existing is not None and existing.spam_detected_at is not None:
+                return ProcessResult("spam_detected", existing.spam_probability)
+
+            await self._groups.upsert_observed(chat_id, title, chat_type)
+            counters = await self._users.record_eligible_message(user_id)
+            if counters.successful_analysis_count >= self._settings.classify_first_n:
+                return ProcessResult("ignored_limit")
+
+            try:
+                probability = _validated_probability(
+                    await self._classifier.classify(text)
+                )
+            except Exception as error:
+                # Exceptions may include request payloads; never log their message.
+                logger.warning("Jev classification failed (%s)", type(error).__name__)
+                return ProcessResult("jevs_error")
+
+            await self._users.record_analysis(user_id, probability)
+            if probability > self._settings.spam_threshold:
+                await self._moderation.ban_everywhere(user_id, probability)
+                return ProcessResult("spam_detected", probability)
+            return ProcessResult("not_spam", probability)
+
+
+def _validated_probability(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Jev returned an invalid probability")
+    probability = float(value)
+    if not math.isfinite(probability) or not 0 <= probability <= 1:
+        raise ValueError("Jev returned an invalid probability")
+    return probability

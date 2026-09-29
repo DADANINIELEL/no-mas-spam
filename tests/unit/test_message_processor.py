@@ -1,0 +1,251 @@
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from telegram_spam_bot.repositories import GroupRepository, UserRepository
+from telegram_spam_bot.services.message_processor import MessageProcessor
+
+
+class FakeClassifier:
+    def __init__(self, results):
+        self.results = list(results)
+        self.calls = []
+
+    async def classify(self, text):
+        self.calls.append(text)
+        result = self.results.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+
+class FakeModeration:
+    def __init__(self, users=None):
+        self.calls = []
+        self.users = users
+
+    async def ban_everywhere(self, user_id, spam_probability):
+        self.calls.append((user_id, spam_probability))
+        if self.users is not None:
+            await self.users.mark_spam_detected(user_id, spam_probability)
+
+
+def settings(*, first_n=3, threshold=0.90):
+    return SimpleNamespace(
+        classify_first_n=first_n,
+        spam_threshold=threshold,
+    )
+
+
+@pytest.mark.asyncio
+async def test_first_n_successful_classifications_share_counter_across_groups(database):
+    classifier = FakeClassifier([0.1, 0.2, 0.3])
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(first_n=3),
+    )
+
+    results = [
+        await processor.process(chat_id, "group", None, 42, f"message {i}")
+        for i, chat_id in enumerate((-1001, -1002, -1001, -1002))
+    ]
+
+    assert [result.status for result in results] == [
+        "not_spam",
+        "not_spam",
+        "not_spam",
+        "ignored_limit",
+    ]
+    assert [result.classified for result in results] == [True, True, True, False]
+    assert classifier.calls == ["message 0", "message 1", "message 2"]
+    counters = await users.get(42)
+    assert counters.eligible_message_count == 4
+    assert counters.successful_analysis_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("probability", "expected_status", "moderated"),
+    [(0.90, "not_spam", False), (0.901, "spam_detected", True)],
+)
+async def test_spam_cutoff_is_strictly_greater_than_threshold(
+    database, probability, expected_status, moderated
+):
+    moderation = FakeModeration()
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([probability]),
+        moderation,
+        settings(first_n=1),
+    )
+
+    result = await processor.process(-1001, "supergroup", "Group", 42, "hello")
+
+    assert result.status == expected_status
+    assert result.probability == probability
+    assert bool(moderation.calls) is moderated
+
+
+@pytest.mark.asyncio
+async def test_jev_failure_does_not_consume_successful_analysis_slot_or_leak_text(
+    database, caplog
+):
+    secret_message = "private-body-7f3c"
+    classifier = FakeClassifier(
+        [RuntimeError(f"failure while processing {secret_message}"), 0.2]
+    )
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(first_n=1),
+    )
+
+    first = await processor.process(-1001, "group", None, 42, secret_message)
+    second = await processor.process(-1002, "group", None, 42, "retry text")
+
+    assert first.status == "jevs_error"
+    assert first.classified is False
+    assert second.status == "not_spam"
+    assert second.classified is True
+    assert classifier.calls == [secret_message, "retry text"]
+    assert (await users.get(42)).successful_analysis_count == 1
+    assert secret_message not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+    rows = await (await database.execute("SELECT * FROM users")).fetchall()
+    assert secret_message not in repr([tuple(row) for row in rows])
+
+
+@pytest.mark.asyncio
+async def test_concurrent_messages_for_same_user_respect_analysis_limit(database):
+    class YieldingClassifier:
+        def __init__(self):
+            self.calls = []
+
+        async def classify(self, text):
+            self.calls.append(text)
+            await asyncio.sleep(0)
+            return 0.2
+
+    classifier = YieldingClassifier()
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(first_n=3),
+    )
+
+    results = await asyncio.gather(
+        *(
+            processor.process(chat_id, "group", None, 42, f"concurrent {i}")
+            for i, chat_id in enumerate((-1001, -1002, -1003, -1004, -1005))
+        )
+    )
+
+    assert len(classifier.calls) == 3
+    assert sum(result.status == "ignored_limit" for result in results) == 2
+    counters = await users.get(42)
+    assert counters.eligible_message_count == 5
+    assert counters.successful_analysis_count == 3
+
+
+@pytest.mark.asyncio
+async def test_concurrent_spam_detection_triggers_moderation_only_once(database):
+    class YieldingClassifier:
+        def __init__(self):
+            self.calls = 0
+
+        async def classify(self, text):
+            self.calls += 1
+            await asyncio.sleep(0)
+            return 0.99
+
+    classifier = YieldingClassifier()
+    users = UserRepository(database)
+    moderation = FakeModeration(users)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        moderation,
+        settings(first_n=3),
+    )
+
+    results = await asyncio.gather(
+        *(
+            processor.process(chat_id, "group", None, 42, f"spam {i}")
+            for i, chat_id in enumerate((-1001, -1002, -1003, -1004))
+        )
+    )
+
+    assert classifier.calls == 1
+    assert moderation.calls == [(42, 0.99)]
+    assert sum(result.status == "spam_detected" for result in results) == 4
+
+
+@pytest.mark.asyncio
+async def test_distinct_users_classify_concurrently(database):
+    both_started = asyncio.Event()
+
+    class ConcurrentClassifier:
+        def __init__(self):
+            self.started = []
+
+        async def classify(self, text):
+            self.started.append(text)
+            if len(self.started) == 2:
+                both_started.set()
+            await both_started.wait()
+            return 0.1
+
+    classifier = ConcurrentClassifier()
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(first_n=1),
+    )
+
+    results = await asyncio.wait_for(
+        asyncio.gather(
+            processor.process(-1001, "group", None, 41, "one"),
+            processor.process(-1002, "group", None, 42, "two"),
+        ),
+        timeout=1,
+    )
+
+    assert [result.status for result in results] == ["not_spam", "not_spam"]
+    assert classifier.started == ["one", "two"]
+
+
+@pytest.mark.asyncio
+async def test_empty_text_and_invalid_chat_type_are_not_counted(database):
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        FakeClassifier([0.1]),
+        FakeModeration(),
+        settings(),
+    )
+
+    with pytest.raises(ValueError):
+        await processor.process(-1001, "private", None, 42, "hello")
+    with pytest.raises(ValueError):
+        await processor.process(-1001, "group", None, 42, " \n ")
+
+    assert await users.get(42) is None
