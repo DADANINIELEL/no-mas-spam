@@ -58,7 +58,7 @@ redeploy it when GitHub notifies Dokploy of a push:
    secrets or deploy a `.env` file.
 4. Add persistent storage mounted at `/data` in the container. The image sets
    `DB_PATH=/data/bot.sqlite3`; keep this path on the persistent volume and make
-   it writable by the container's UID `10001` (`app`).
+   it writable by the container's `app` system user.
 5. Deploy the application. No port mapping is needed. Run a single replica with
    this SQLite setup; multiple bot instances are not supported.
 

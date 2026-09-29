@@ -15,7 +15,7 @@ RUN uv sync --locked --no-dev --no-install-project
 
 COPY src ./src
 RUN uv sync --locked --no-dev \
-    && useradd --system --create-home --uid 10001 app \
+    && useradd --system --user-group --no-create-home --shell /usr/sbin/nologin app \
     && mkdir -p /data \
     && chown app:app /data
 
