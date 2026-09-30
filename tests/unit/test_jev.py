@@ -60,7 +60,7 @@ async def test_classify_posts_expected_request_and_returns_noul_score():
                 "model": "jev-test-model",
                 "state": MESSAGE,
                 "questions": {
-                    "is_spam": {"type": "noul", "question": SPAM_QUESTION}
+                    "is_spam": {"type": "noul", "instructions": SPAM_QUESTION}
                 },
             }
             assert score == 0.97

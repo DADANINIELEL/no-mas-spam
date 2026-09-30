@@ -42,7 +42,7 @@ class JevClient:
             "model": self._settings.jev_model,
             "state": text,
             "questions": {
-                "is_spam": {"type": "noul", "question": SPAM_QUESTION}
+                "is_spam": {"type": "noul", "instructions": SPAM_QUESTION}
             },
         }
         headers = {
