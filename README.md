@@ -78,12 +78,20 @@ deployment through Dokploy's GitHub integration/webhook.
 | `SPAM_THRESHOLD` | No | `0.90`; a ban is attempted only when probability is strictly greater. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
+| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
 
 Only non-empty text messages and captions from eligible human non-admin group
 members are classified. A Jev failure is fail-open: the message is not banned
 for that failure, and the failed call does not use one of the user's successful
 analysis slots. Once spam is detected, later messages do not trigger further
 classification for that user.
+
+As an optional diagnostics aid, the user ID in `DANIEL` can send private
+messages to the bot and receive the Jev probability, the strict-threshold
+verdict, and the configured threshold. That private path is read-only: it does
+not change counters, persist anything about the message, or attempt bans. Other
+private chats are ignored, and the feature is inactive when `DANIEL` is unset or
+empty.
 
 ## Privacy and moderation behavior
 

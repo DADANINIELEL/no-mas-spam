@@ -1,6 +1,6 @@
 """Handlers for new group and supergroup messages."""
 
-from aiogram import Bot, Router
+from aiogram import Bot, F, Router
 from aiogram.types import Message
 
 from telegram_spam_bot.services.message_processor import MessageProcessor
@@ -104,4 +104,4 @@ def register_message_handlers(
             text=content,
         )
 
-    router.message.register(on_message)
+    router.message.register(on_message, F.chat.type.in_({"group", "supergroup"}))

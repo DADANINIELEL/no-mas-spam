@@ -8,7 +8,10 @@ from aiogram import Router
 
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
+from telegram_spam_bot.handlers.private import register_private_inspection_handlers
 from telegram_spam_bot.repositories import GroupRepository
+from telegram_spam_bot.services.inspector import InspectionResult
+from telegram_spam_bot.services.jev import JevError
 
 
 def _message(
@@ -220,6 +223,7 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
         spam_threshold = 0.9
         jev_timeout_seconds = 1
         log_level = "INFO"
+        daniel_user_id = 42
 
     settings_loader = Mock(return_value=FakeSettings())
     monkeypatch.setattr(
@@ -239,6 +243,11 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     monkeypatch.setattr(app, "UserRepository", FakeRepository)
     monkeypatch.setattr(app, "ModerationRepository", FakeRepository)
 
+    private_registration = Mock()
+    monkeypatch.setattr(
+        app, "register_private_inspection_handlers", private_registration, raising=False
+    )
+
     await app.main()
 
     settings_loader.assert_called_once_with()
@@ -247,3 +256,152 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     bot_session.close.assert_awaited_once()
     jev_session.close.assert_awaited_once()
     database.close.assert_awaited_once()
+    private_registration.assert_called_once()
+    assert private_registration.call_args.args[2] == 42
+
+
+def _private_message(
+    *,
+    user_id=42,
+    text="hello",
+    caption=None,
+    chat_type="private",
+    is_bot=False,
+    from_user="default",
+):
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=7, type=chat_type, title=None),
+        from_user=(
+            SimpleNamespace(id=user_id, is_bot=is_bot)
+            if from_user == "default"
+            else from_user
+        ),
+        text=text,
+        caption=caption,
+        answer=AsyncMock(),
+    )
+
+
+def _register_private(inspector, allowed_user_id):
+    router = Router()
+    register_private_inspection_handlers(router, inspector, allowed_user_id)
+    return router.message.handlers[0].callback
+
+
+@pytest.mark.asyncio
+async def test_private_message_from_allowed_user_reports_classification():
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(probability=0.02, is_spam=False, threshold=0.90)
+        )
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message(text="hola")
+
+    await callback(message)
+
+    inspector.inspect.assert_awaited_once_with("hola")
+    message.answer.assert_awaited_once_with(
+        "Spam: no\nProbabilidad: 0.0200\nUmbral: 0.90"
+    )
+
+
+@pytest.mark.asyncio
+async def test_private_caption_is_inspected_when_text_is_absent():
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(probability=0.95, is_spam=True, threshold=0.90)
+        )
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message(text=None, caption="caption text")
+
+    await callback(message)
+
+    inspector.inspect.assert_awaited_once_with("caption text")
+    message.answer.assert_awaited_once_with(
+        "Spam: sí\nProbabilidad: 0.9500\nUmbral: 0.90"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("message", "allowed_user_id"),
+    [
+        (_private_message(user_id=7), 42),
+        (_private_message(from_user=None), 42),
+        (_private_message(is_bot=True), 42),
+        (_private_message(chat_type="group"), 42),
+        (_private_message(text="", caption=None), 42),
+        (_private_message(text="  ", caption=None), 42),
+        (_private_message(text=None, caption=None), 42),
+        (_private_message(), None),
+    ],
+)
+async def test_ineligible_private_updates_are_ignored(message, allowed_user_id):
+    inspector = SimpleNamespace(inspect=AsyncMock())
+    callback = _register_private(inspector, allowed_user_id)
+
+    await callback(message)
+
+    inspector.inspect.assert_not_awaited()
+    message.answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_inspection_failure_replies_without_leaking_details():
+    inspector = SimpleNamespace(inspect=AsyncMock(side_effect=JevError("payload-secret")))
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message()
+
+    await callback(message)
+
+    message.answer.assert_awaited_once()
+    reply = message.answer.await_args.args[0]
+    assert "payload-secret" not in reply
+    assert "error" in reply.lower()
+
+
+@pytest.mark.asyncio
+async def test_private_handler_coexists_with_group_handler_on_one_router():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(process=AsyncMock())
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(probability=0.02, is_spam=False, threshold=0.90)
+        )
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+    register_private_inspection_handlers(router, inspector, allowed_user_id=42)
+
+    private_message = _private_message(text="hola")
+    await router.message.trigger(private_message)
+
+    inspector.inspect.assert_awaited_once_with("hola")
+    private_message.answer.assert_awaited_once_with(
+        "Spam: no\nProbabilidad: 0.0200\nUmbral: 0.90"
+    )
+    processor.process.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_group_handler_still_reaches_processor_with_private_handler_registered():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(process=AsyncMock())
+    inspector = SimpleNamespace(inspect=AsyncMock())
+    router = Router()
+    register_message_handlers(router, bot, processor)
+    register_private_inspection_handlers(router, inspector, allowed_user_id=42)
+
+    group_message = _message(chat_type="group", text="plain text")
+    group_message.answer = AsyncMock()
+    await router.message.trigger(group_message)
+
+    processor.process.assert_awaited_once()
+    inspector.inspect.assert_not_awaited()
+    group_message.answer.assert_not_awaited()

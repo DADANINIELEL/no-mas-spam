@@ -11,12 +11,14 @@ from telegram_spam_bot.config import Settings
 from telegram_spam_bot.db import open_database
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
+from telegram_spam_bot.handlers.private import register_private_inspection_handlers
 from telegram_spam_bot.repositories import (
     GroupRepository,
     ModerationRepository,
     UserRepository,
 )
 from telegram_spam_bot.services.jev import JevClient
+from telegram_spam_bot.services.inspector import MessageInspector
 from telegram_spam_bot.services.message_processor import MessageProcessor
 from telegram_spam_bot.services.moderation import ModerationService
 
@@ -47,10 +49,14 @@ async def main() -> None:
         processor = MessageProcessor(
             users, groups, classifier, moderation, settings
         )
+        inspector = MessageInspector(classifier, settings)
 
         router = Router()
         register_membership_handlers(router, groups)
         register_message_handlers(router, bot, processor)
+        register_private_inspection_handlers(
+            router, inspector, settings.daniel_user_id
+        )
 
         dispatcher = Dispatcher()
         dispatcher.include_router(router)

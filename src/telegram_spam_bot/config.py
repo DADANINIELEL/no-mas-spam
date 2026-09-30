@@ -19,6 +19,7 @@ class Settings:
     spam_threshold: float
     jev_timeout_seconds: float
     log_level: str
+    daniel_user_id: int | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -59,6 +60,7 @@ class Settings:
             spam_threshold=spam_threshold,
             jev_timeout_seconds=jev_timeout_seconds,
             log_level=os.getenv("LOG_LEVEL", "INFO"),
+            daniel_user_id=_optional_int("DANIEL"),
         )
 
 
@@ -94,3 +96,13 @@ def _float(name: str, default: float) -> float:
         return float(value)
     except ValueError:
         raise ValueError(f"{name} must be a number") from None
+
+
+def _optional_int(name: str) -> int | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError(f"{name} must be an integer") from None

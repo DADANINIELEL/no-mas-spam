@@ -102,3 +102,35 @@ def test_rejects_non_https_jev_endpoint(monkeypatch, endpoint):
 
     with pytest.raises(ValueError, match="JEV_ENDPOINT"):
         Settings.from_env()
+
+
+def test_daniel_user_id_defaults_to_none_when_unset(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.delenv("DANIEL", raising=False)
+
+    assert Settings.from_env().daniel_user_id is None
+
+
+def test_daniel_user_id_parses_integer(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("DANIEL", "123456789")
+
+    assert Settings.from_env().daniel_user_id == 123456789
+
+
+def test_daniel_user_id_treats_blank_as_unset(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("DANIEL", "   ")
+
+    assert Settings.from_env().daniel_user_id is None
+
+
+def test_rejects_non_integer_daniel_without_exposing_value(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("DANIEL", "private-daniel-value")
+
+    with pytest.raises(ValueError, match="DANIEL") as error:
+        Settings.from_env()
+
+    assert "private-daniel-value" not in str(error.value)
+    assert error.value.__cause__ is None
