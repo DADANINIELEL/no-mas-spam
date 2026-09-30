@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.inspector import MessageInspector
 from telegram_spam_bot.services.jev import JevError
 
@@ -17,7 +18,9 @@ class FakeClassifier:
         self.calls.append(text)
         if isinstance(self.result, Exception):
             raise self.result
-        return self.result
+        if isinstance(self.result, Classification):
+            return self.result
+        return Classification(probability=self.result, category="no_spam")
 
 
 def settings(*, threshold=0.90):

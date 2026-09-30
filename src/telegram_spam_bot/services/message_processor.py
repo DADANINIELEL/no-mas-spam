@@ -9,6 +9,7 @@ from typing import AsyncIterator, Literal, Protocol
 
 from telegram_spam_bot.config import Settings
 from telegram_spam_bot.repositories import GroupRepository, UserRepository
+from telegram_spam_bot.services.classification import Classification
 
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ class ProcessResult:
 
 
 class Classifier(Protocol):
-    async def classify(self, text: str) -> float: ...
+    async def classify(self, text: str) -> Classification: ...
 
 
 class Moderation(Protocol):
@@ -138,9 +139,8 @@ class MessageProcessor:
             return ProcessResult("ignored_limit")
 
         try:
-            probability = _validated_probability(
-                await self._classifier.classify(text)
-            )
+            classification = await self._classifier.classify(text)
+            probability = _validated_probability(classification.probability)
         except Exception as error:
             # Exceptions may include request payloads; never log their message.
             logger.warning("Jev classification failed (%s)", type(error).__name__)

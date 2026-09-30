@@ -4,8 +4,13 @@ import pytest
 from aioresponses import aioresponses
 
 from telegram_spam_bot.config import Settings
+from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.jev import JevClient, JevError
-from telegram_spam_bot.services.prompts import SPAM_QUESTION
+from telegram_spam_bot.services.prompts import (
+    CATEGORY_CRITERIA,
+    CATEGORY_QUESTION,
+    SPAM_QUESTION,
+)
 
 
 ENDPOINT = "https://jev.example.test/v1/systemone"
@@ -29,10 +34,13 @@ def make_settings(**overrides):
     return Settings(**values)
 
 
-def valid_response(score=0.97):
+def valid_response(score=0.97, category="spam_estafa"):
     return {
         "model": "jev-test-model",
-        "answers": {"is_spam": {"type": "noul", "noul": score}},
+        "answers": {
+            "is_spam": {"type": "noul", "noul": score},
+            "category": {"type": "choice", "choice": category, "confidence": 0.8},
+        },
         "usage": {"input_tokens": 10, "output_tokens": 1},
     }
 
@@ -60,10 +68,15 @@ async def test_classify_posts_expected_request_and_returns_noul_score():
                 "model": "jev-test-model",
                 "state": MESSAGE,
                 "questions": {
-                    "is_spam": {"type": "noul", "instructions": SPAM_QUESTION}
+                    "is_spam": {"type": "noul", "instructions": SPAM_QUESTION},
+                    "category": {
+                        "type": "choice",
+                        "instructions": CATEGORY_QUESTION,
+                        "criteria": CATEGORY_CRITERIA,
+                    },
                 },
             }
-            assert score == 0.97
+            assert score == Classification(probability=0.97, category="spam_estafa")
 
 
 @pytest.mark.parametrize(
@@ -222,7 +235,7 @@ async def test_response_payload_network_error_is_retried():
     session = Session()
     client = JevClient(session, make_settings(), sleep_func=record_sleep)
 
-    assert await client.classify(MESSAGE) == 0.97
+    assert await client.classify(MESSAGE) == Classification(0.97, "spam_estafa")
     assert session.calls == 2
     assert delays == [0.5]
 
@@ -262,7 +275,7 @@ async def test_transient_http_response_context_exits_before_retry_sleep():
         session, make_settings(), sleep_func=check_released_before_sleep
     )
 
-    assert await client.classify(MESSAGE) == 0.97
+    assert await client.classify(MESSAGE) == Classification(0.97, "spam_estafa")
     assert first_response.exited is True
 
 
@@ -369,3 +382,47 @@ async def test_check_connection_reports_failure(caplog):
 
     assert connected is False
     assert "Jev connectivity check failed" in _logged(caplog)
+
+
+@pytest.mark.asyncio
+async def test_classify_normalizes_unknown_category_to_otro():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response(category="categoria-rara"))
+            client = JevClient(session, make_settings())
+
+            result = await client.classify(MESSAGE)
+
+    assert result == Classification(probability=0.97, category="otro")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"answers": {"is_spam": {"type": "noul", "noul": 0.5}}},
+        {
+            "answers": {
+                "is_spam": {"type": "noul", "noul": 0.5},
+                "category": {"type": "choice"},
+            }
+        },
+        {
+            "answers": {
+                "is_spam": {"type": "noul", "noul": 0.5},
+                "category": {"type": "choice", "choice": 7},
+            }
+        },
+    ],
+    ids=["missing-category", "missing-choice", "non-string-choice"],
+)
+@pytest.mark.asyncio
+async def test_classify_rejects_invalid_category_without_retry(body):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=body)
+            client = JevClient(session, make_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert len(requests_for(mocked, ENDPOINT)) == 1

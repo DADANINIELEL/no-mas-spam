@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from telegram_spam_bot.repositories import GroupRepository, UserRepository
+from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.message_processor import MessageProcessor
 
 
@@ -20,7 +21,9 @@ class FakeClassifier:
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
-        return result
+        if isinstance(result, Classification):
+            return result
+        return Classification(probability=result, category="no_spam")
 
 
 class FakeModeration:
@@ -137,7 +140,7 @@ async def test_concurrent_messages_for_same_user_respect_analysis_limit(database
         async def classify(self, text):
             self.calls.append(text)
             await asyncio.sleep(0)
-            return 0.2
+            return Classification(0.2, "no_spam")
 
     classifier = YieldingClassifier()
     users = UserRepository(database)
@@ -172,7 +175,7 @@ async def test_concurrent_spam_detection_triggers_moderation_only_once(database)
         async def classify(self, text):
             self.calls += 1
             await asyncio.sleep(0)
-            return 0.99
+            return Classification(0.99, "spam_estafa")
 
     classifier = YieldingClassifier()
     users = UserRepository(database)
@@ -210,7 +213,7 @@ async def test_distinct_users_classify_concurrently(database):
             if len(self.started) == 2:
                 both_started.set()
             await both_started.wait()
-            return 0.1
+            return Classification(0.1, "no_spam")
 
     classifier = ConcurrentClassifier()
     processor = MessageProcessor(

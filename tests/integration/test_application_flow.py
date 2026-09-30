@@ -12,6 +12,7 @@ from telegram_spam_bot.repositories import (
     ModerationRepository,
     UserRepository,
 )
+from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.message_processor import MessageProcessor
 from telegram_spam_bot.services.moderation import ModerationService
 
@@ -26,7 +27,9 @@ class FakeJev:
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
-        return result
+        if isinstance(result, Classification):
+            return result
+        return Classification(probability=result, category="no_spam")
 
 
 class FakeTelegramBot:

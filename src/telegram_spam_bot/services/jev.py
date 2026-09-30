@@ -10,7 +10,15 @@ from typing import Any
 import aiohttp
 
 from telegram_spam_bot.config import Settings
-from telegram_spam_bot.services.prompts import SPAM_QUESTION
+from telegram_spam_bot.services.classification import (
+    Classification,
+    normalize_category,
+)
+from telegram_spam_bot.services.prompts import (
+    CATEGORY_CRITERIA,
+    CATEGORY_QUESTION,
+    SPAM_QUESTION,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -36,13 +44,18 @@ class JevClient:
         self._settings = settings
         self._sleep = sleep_func
 
-    async def classify(self, text: str) -> float:
-        """Return Jev's spam probability or raise a payload-free ``JevError``."""
+    async def classify(self, text: str) -> Classification:
+        """Return Jev's classification or raise a payload-free ``JevError``."""
         payload = {
             "model": self._settings.jev_model,
             "state": text,
             "questions": {
-                "is_spam": {"type": "noul", "instructions": SPAM_QUESTION}
+                "is_spam": {"type": "noul", "instructions": SPAM_QUESTION},
+                "category": {
+                    "type": "choice",
+                    "instructions": CATEGORY_QUESTION,
+                    "criteria": CATEGORY_CRITERIA,
+                },
             },
         }
         headers = {
@@ -101,12 +114,17 @@ class JevClient:
                             raise JevError("Jev returned an invalid response") from None
 
                         probability = self._extract_probability(result)
+                        category = normalize_category(
+                            self._extract_category(result)
+                        )
                         logger.info(
                             "Jev connected status=%s attempt=%s",
                             response.status,
                             attempt_number,
                         )
-                        return probability
+                        return Classification(
+                            probability=probability, category=category
+                        )
                 if retry_after_response:
                     await self._sleep(0.5)
                     continue
@@ -160,3 +178,22 @@ class JevClient:
             raise JevError("Jev returned an invalid response")
 
         return float(score)
+
+    @staticmethod
+    def _extract_category(result: Any) -> str:
+        if not isinstance(result, Mapping):
+            raise JevError("Jev returned an invalid response")
+
+        answers = result.get("answers")
+        if not isinstance(answers, Mapping):
+            raise JevError("Jev returned an invalid response")
+
+        answer = answers.get("category")
+        if not isinstance(answer, Mapping):
+            raise JevError("Jev returned an invalid response")
+
+        choice = answer.get("choice")
+        if not isinstance(choice, str) or not choice.strip():
+            raise JevError("Jev returned an invalid response")
+
+        return choice.strip()
