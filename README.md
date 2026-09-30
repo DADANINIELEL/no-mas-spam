@@ -81,10 +81,16 @@ deployment through Dokploy's GitHub integration/webhook.
 | `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
 
 Only non-empty text messages and captions from eligible human non-admin group
-members are classified. A Jev failure is fail-open: the message is not banned
-for that failure, and the failed call does not use one of the user's successful
-analysis slots. Once spam is detected, later messages do not trigger further
-classification for that user.
+members are classified. Each message is classified with two Jev questions: a
+spam probability (`is_spam`) and a category among `no_spam`, `anuncio_academia`,
+`spam_estafa`, `spam_publicidad`, and `otro`. A ban is attempted only when
+`is_spam` is strictly above `SPAM_THRESHOLD` **and** the category is not
+`anuncio_academia`, so legitimate academy and course advertisements (computer
+science, public-exam prep, languages) are treated as valid. That case is
+reported with the `exempt_ad` status. A Jev failure is fail-open: the message is
+not banned for that failure, and the failed call does not use one of the user's
+successful analysis slots. Once spam is detected, later messages do not trigger
+further classification for that user.
 
 As an optional diagnostics aid, the user ID in `DANIEL` can send private
 messages to the bot and receive the Jev probability, the strict-threshold
@@ -105,9 +111,9 @@ The bot does not persist or log message bodies, captions, or authorization
 secrets. SQLite stores operational metadata needed for moderation: Telegram
 user/group IDs, group registration metadata, global message/analysis counters,
 the numeric spam probability, and per-group ban/notice outcomes and safe error
-codes. Keep the database and its backups access-controlled. Logs contain
-analysis outcomes, Telegram chat/user IDs, HTTP status codes, and technical
-error categories — never message bodies, captions, or response content.
+codes. Keep the database and its backups access-controlled. Logs contain analysis outcomes, the normalized category, Telegram chat/user IDs,
+HTTP status codes, and technical error categories — never message bodies,
+captions, or response content.
 
 At startup the bot probes Jev once with a fixed, non-user text and logs whether
 the connection and credentials work. Each Jev call also logs its HTTP status or
