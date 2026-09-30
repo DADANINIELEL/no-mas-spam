@@ -17,6 +17,7 @@ from telegram_spam_bot.services.classification import (
 from telegram_spam_bot.services.prompts import (
     CATEGORY_CRITERIA,
     CATEGORY_QUESTION,
+    SPAM_CRITERIA,
     SPAM_QUESTION,
 )
 
@@ -50,7 +51,11 @@ class JevClient:
             "model": self._settings.jev_model,
             "state": text,
             "questions": {
-                "is_spam": {"type": "noul", "instructions": SPAM_QUESTION},
+                "is_spam": {
+                    "type": "noul",
+                    "instructions": SPAM_QUESTION,
+                    "criteria": SPAM_CRITERIA,
+                },
                 "category": {
                     "type": "choice",
                     "instructions": CATEGORY_QUESTION,

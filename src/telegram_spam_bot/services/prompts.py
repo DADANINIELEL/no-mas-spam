@@ -14,6 +14,21 @@ SPAM_QUESTION = (
     "probabilidad baja."
 )
 
+SPAM_CRITERIA = {
+    "true": (
+        "Promete o sugiere ganancias fáciles o garantizadas, o muestra un "
+        "testimonio de éxito con cifras concretas (p. ej. «invertí 3000 y "
+        "retiré 29000»); refiere a un usuario o canal de trading o inversión; "
+        "presiona para invertir; o es publicidad no solicitada, reclutamiento "
+        "masivo o un enlace/contacto engañoso."
+    ),
+    "false": (
+        "Conversación normal, preguntas o peticiones de ayuda; mención de un "
+        "enlace sin promesa de dinero ni captación; o un anuncio legítimo e "
+        "identificable de una academia o curso."
+    ),
+}
+
 CATEGORY_QUESTION = "¿Qué tipo de mensaje es?"
 
 CATEGORY_CRITERIA = {

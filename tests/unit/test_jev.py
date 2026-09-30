@@ -9,6 +9,7 @@ from telegram_spam_bot.services.jev import JevClient, JevError
 from telegram_spam_bot.services.prompts import (
     CATEGORY_CRITERIA,
     CATEGORY_QUESTION,
+    SPAM_CRITERIA,
     SPAM_QUESTION,
 )
 
@@ -68,7 +69,11 @@ async def test_classify_posts_expected_request_and_returns_noul_score():
                 "model": "jev-test-model",
                 "state": MESSAGE,
                 "questions": {
-                    "is_spam": {"type": "noul", "instructions": SPAM_QUESTION},
+                    "is_spam": {
+                        "type": "noul",
+                        "instructions": SPAM_QUESTION,
+                        "criteria": SPAM_CRITERIA,
+                    },
                     "category": {
                         "type": "choice",
                         "instructions": CATEGORY_QUESTION,
