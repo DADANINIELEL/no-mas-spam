@@ -37,10 +37,12 @@ class FakeModeration:
             await self.users.mark_spam_detected(user_id, spam_probability)
 
 
-def settings(*, first_n=3, threshold=0.90):
+def settings(*, first_n=3, threshold=0.90, estafa=0.50, publicidad=0.70):
+    catalog = {"spam_estafa": estafa, "spam_publicidad": publicidad}
     return SimpleNamespace(
         classify_first_n=first_n,
         spam_threshold=threshold,
+        threshold_for=lambda category: catalog.get(category, threshold),
     )
 
 
@@ -353,3 +355,66 @@ async def test_academy_category_below_threshold_is_not_spam(database):
 
     assert result.status == "not_spam"
     assert result.category == "anuncio_academia"
+
+
+@pytest.mark.asyncio
+async def test_estafa_below_default_threshold_is_moderated(database):
+    moderation = FakeModeration()
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.68, "spam_estafa")]),
+        moderation,
+        settings(first_n=1, threshold=0.90, estafa=0.50),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "invertí 3000")
+
+    assert result.status == "spam_detected"
+    assert result.category == "spam_estafa"
+    assert moderation.calls == [(42, 0.68)]
+
+
+@pytest.mark.asyncio
+async def test_publicidad_below_its_own_threshold_is_not_spam(database):
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.68, "spam_publicidad")]),
+        FakeModeration(),
+        settings(first_n=1, threshold=0.90, publicidad=0.70),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "oferta")
+
+    assert result.status == "not_spam"
+
+
+@pytest.mark.asyncio
+async def test_estafa_at_exact_threshold_is_not_spam(database):
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.50, "spam_estafa")]),
+        FakeModeration(),
+        settings(first_n=1, threshold=0.90, estafa=0.50),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "dudoso")
+
+    assert result.status == "not_spam"
+
+
+@pytest.mark.asyncio
+async def test_academy_exemption_uses_the_default_threshold(database):
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.95, "anuncio_academia")]),
+        FakeModeration(),
+        settings(first_n=1, threshold=0.90),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "curso")
+
+    assert result.status == "exempt_ad"

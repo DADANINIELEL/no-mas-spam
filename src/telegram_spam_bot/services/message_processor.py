@@ -152,13 +152,15 @@ class MessageProcessor:
             logger.warning("Jev classification failed (%s)", type(error).__name__)
             return ProcessResult("jevs_error")
 
-        if is_actionable_spam(classification, self._settings.spam_threshold):
+        threshold = self._settings.threshold_for(classification.category)
+
+        if is_actionable_spam(classification, threshold):
             await self._moderation.ban_everywhere(user_id, probability)
             return ProcessResult(
                 "spam_detected", probability, True, classification.category
             )
         await self._users.record_analysis(user_id, probability)
-        if probability > self._settings.spam_threshold:
+        if probability > threshold:
             return ProcessResult(
                 "exempt_ad", probability, True, classification.category
             )

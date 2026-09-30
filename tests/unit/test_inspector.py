@@ -23,8 +23,12 @@ class FakeClassifier:
         return Classification(probability=self.result, category="no_spam")
 
 
-def settings(*, threshold=0.90):
-    return SimpleNamespace(spam_threshold=threshold)
+def settings(*, threshold=0.90, estafa=0.50, publicidad=0.70):
+    catalog = {"spam_estafa": estafa, "spam_publicidad": publicidad}
+    return SimpleNamespace(
+        spam_threshold=threshold,
+        threshold_for=lambda category: catalog.get(category, threshold),
+    )
 
 
 @pytest.mark.asyncio
@@ -71,11 +75,37 @@ async def test_inspect_does_not_flag_academy_above_threshold():
 async def test_inspect_does_not_flag_probability_equal_to_threshold():
     inspector = MessageInspector(
         FakeClassifier(Classification(0.90, "spam_publicidad")),
-        settings(threshold=0.90),
+        settings(threshold=0.90, publicidad=0.90),
     )
 
     result = await inspector.inspect("borderline")
 
+    assert result.is_spam is False
+
+
+@pytest.mark.asyncio
+async def test_inspect_uses_category_effective_threshold():
+    inspector = MessageInspector(
+        FakeClassifier(Classification(0.68, "spam_estafa")),
+        settings(threshold=0.90, estafa=0.50),
+    )
+
+    result = await inspector.inspect("invertí 3000")
+
+    assert result.threshold == 0.50
+    assert result.is_spam is True
+
+
+@pytest.mark.asyncio
+async def test_inspect_publicidad_uses_its_own_threshold():
+    inspector = MessageInspector(
+        FakeClassifier(Classification(0.68, "spam_publicidad")),
+        settings(threshold=0.90, publicidad=0.70),
+    )
+
+    result = await inspector.inspect("oferta")
+
+    assert result.threshold == 0.70
     assert result.is_spam is False
 
 

@@ -24,7 +24,7 @@ class MessageInspector:
 
     async def inspect(self, text: str) -> InspectionResult:
         classification = await self._classifier.classify(text)
-        threshold = self._settings.spam_threshold
+        threshold = self._settings.threshold_for(classification.category)
         return InspectionResult(
             probability=classification.probability,
             category=classification.category,

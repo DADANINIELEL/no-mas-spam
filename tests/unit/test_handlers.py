@@ -483,3 +483,25 @@ async def test_private_inspection_failure_logs_ids_without_text(caplog):
     assert "JevError" in joined
     assert secret not in joined
     assert "payload-secret" not in joined
+
+
+@pytest.mark.asyncio
+async def test_private_reply_shows_effective_category_threshold():
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(
+                probability=0.68,
+                category="spam_estafa",
+                is_spam=True,
+                threshold=0.50,
+            )
+        )
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message(text="invertí 3000")
+
+    await callback(message)
+
+    message.answer.assert_awaited_once_with(
+        "Spam: sí\nCategoría: spam_estafa\nProbabilidad: 0.6800\nUmbral: 0.50"
+    )
