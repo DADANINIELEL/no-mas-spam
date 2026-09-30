@@ -20,12 +20,18 @@ SPAM_CRITERIA = {
         "testimonio de éxito con cifras concretas (p. ej. «invertí 3000 y "
         "retiré 29000»); refiere a un usuario o canal de trading o inversión; "
         "presiona para invertir; o es publicidad no solicitada, reclutamiento "
-        "masivo o un enlace/contacto engañoso."
+        "masivo o un enlace/contacto engañoso. También es captación recomendar "
+        "unirse a otro grupo, canal o comunidad con un enlace de invitación "
+        "que no revela su contenido (p. ej. https://t.me/+…), si además "
+        "aparece pedir que se mencione o acredite al remitente como quien lo "
+        "recomendó, o presentarlo con elogios, «muchas oportunidades» o "
+        "«historias de éxito» que el mensaje no permite verificar."
     ),
     "false": (
         "Conversación normal, preguntas o peticiones de ayuda; mención de un "
-        "enlace sin promesa de dinero ni captación; o un anuncio legítimo e "
-        "identificable de una academia o curso."
+        "enlace sin promesa de dinero ni captación; compartir o recomendar un "
+        "enlace de invitación sin la combinación de señales anterior; o un "
+        "anuncio legítimo e identificable de una academia o curso."
     ),
 }
 
@@ -35,6 +41,10 @@ CATEGORY_CRITERIA = {
     "no_spam": "Conversación normal, preguntas o mensajes que no son publicidad ni estafa",
     "anuncio_academia": "Anuncio legítimo de academia o formación (informática, oposiciones, idiomas, cursos…)",
     "spam_estafa": "Fraude financiero o cripto, phishing, señuelos para obtener datos",
-    "spam_publicidad": "Publicidad no solicitada, promociones irrelevantes o reclutamiento masivo",
+    "spam_publicidad": (
+        "Publicidad no solicitada, promociones irrelevantes, captación de "
+        "miembros para grupos o canales externos (incluso con incentivo de "
+        "referido) o reclutamiento masivo"
+    ),
     "otro": "No encaja en ninguna de las anteriores",
 }
