@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -270,3 +271,26 @@ async def test_already_flagged_user_is_not_classified_by_this_invocation(databas
     assert result.probability == 0.97
     assert result.classified is False
     assert classifier.calls == []
+
+
+@pytest.mark.asyncio
+async def test_process_logs_analysis_with_ids_and_without_text(database, caplog):
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        FakeClassifier([0.1]),
+        FakeModeration(),
+        settings(),
+    )
+    secret = "private-message-body-not-logged"
+
+    with caplog.at_level(logging.INFO):
+        await processor.process(-1001, "group", "Example", 42, secret)
+
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "message analyzed" in joined
+    assert "user_id=42" in joined
+    assert "chat_id=-1001" in joined
+    assert "status=not_spam" in joined
+    assert secret not in joined

@@ -1,4 +1,5 @@
 import aiohttp
+import logging
 import pytest
 from aioresponses import aioresponses
 
@@ -281,3 +282,90 @@ async def test_custom_endpoint_and_model_are_used():
             assert requests_for(mocked, endpoint)[0].kwargs["json"]["model"] == (
                 "custom-model"
             )
+
+
+async def no_wait(_seconds):
+    return None
+
+
+def _logged(caplog):
+    return "\n".join(record.getMessage() for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_classify_logs_successful_connection_without_content(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, make_settings())
+
+            with caplog.at_level(logging.INFO):
+                await client.classify(MESSAGE)
+
+    joined = _logged(caplog)
+    assert "Jev connected" in joined
+    assert "status=200" in joined
+    assert MESSAGE not in joined
+    assert API_KEY not in joined
+
+
+@pytest.mark.asyncio
+async def test_classify_logs_retry_on_transient_status(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=503, repeat=True)
+            client = JevClient(session, make_settings(), sleep_func=no_wait)
+
+            with caplog.at_level(logging.INFO):
+                with pytest.raises(JevError):
+                    await client.classify(MESSAGE)
+
+    joined = _logged(caplog)
+    assert "Jev retry" in joined
+    assert "status=503" in joined
+    assert MESSAGE not in joined
+
+
+@pytest.mark.asyncio
+async def test_classify_logs_non_retryable_error_with_status(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=401, body=f"{MESSAGE} {API_KEY}")
+            client = JevClient(session, make_settings(), sleep_func=no_wait)
+
+            with caplog.at_level(logging.INFO):
+                with pytest.raises(JevError):
+                    await client.classify(MESSAGE)
+
+    joined = _logged(caplog)
+    assert "Jev error status=401" in joined
+    assert MESSAGE not in joined
+    assert API_KEY not in joined
+
+
+@pytest.mark.asyncio
+async def test_check_connection_reports_success(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, make_settings())
+
+            with caplog.at_level(logging.INFO):
+                connected = await client.check_connection()
+
+    assert connected is True
+    assert "Jev connectivity check passed" in _logged(caplog)
+
+
+@pytest.mark.asyncio
+async def test_check_connection_reports_failure(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=401)
+            client = JevClient(session, make_settings(), sleep_func=no_wait)
+
+            with caplog.at_level(logging.INFO):
+                connected = await client.check_connection()
+
+    assert connected is False
+    assert "Jev connectivity check failed" in _logged(caplog)

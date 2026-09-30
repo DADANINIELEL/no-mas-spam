@@ -106,7 +106,12 @@ secrets. SQLite stores operational metadata needed for moderation: Telegram
 user/group IDs, group registration metadata, global message/analysis counters,
 the numeric spam probability, and per-group ban/notice outcomes and safe error
 codes. Keep the database and its backups access-controlled. Logs contain
-technical error categories, not request or message content.
+analysis outcomes, Telegram chat/user IDs, HTTP status codes, and technical
+error categories — never message bodies, captions, or response content.
+
+At startup the bot probes Jev once with a fixed, non-user text and logs whether
+the connection and credentials work. Each Jev call also logs its HTTP status or
+connection error, so connectivity can be verified from the logs at any time.
 
 When a probability exceeds the threshold, the bot attempts
 `banChatMember(chat_id, user_id, revoke_messages=True)` for every active group

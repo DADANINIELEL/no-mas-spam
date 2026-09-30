@@ -41,10 +41,22 @@ def register_private_inspection_handlers(
             result = await inspector.inspect(content)
         except Exception as error:
             # Exceptions may include request payloads; never log their message.
-            logger.warning("Jev classification failed (%s)", type(error).__name__)
+            logger.warning(
+                "Jev classification failed user_id=%s chat_id=%s (%s)",
+                user.id,
+                message.chat.id,
+                type(error).__name__,
+            )
             await message.answer("No se pudo clasificar el mensaje (error técnico).")
             return
 
+        logger.info(
+            "private message inspected user_id=%s chat_id=%s is_spam=%s probability=%s",
+            user.id,
+            message.chat.id,
+            result.is_spam,
+            result.probability,
+        )
         await message.answer(_format_result(result))
 
     router.message.register(on_private_message, F.chat.type == "private")

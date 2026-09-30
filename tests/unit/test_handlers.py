@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -243,6 +244,9 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     monkeypatch.setattr(app, "UserRepository", FakeRepository)
     monkeypatch.setattr(app, "ModerationRepository", FakeRepository)
 
+    classifier = SimpleNamespace(classify=AsyncMock(), check_connection=AsyncMock())
+    monkeypatch.setattr(app, "JevClient", Mock(return_value=classifier))
+
     private_registration = Mock()
     monkeypatch.setattr(
         app, "register_private_inspection_handlers", private_registration, raising=False
@@ -258,6 +262,7 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     database.close.assert_awaited_once()
     private_registration.assert_called_once()
     assert private_registration.call_args.args[2] == 42
+    classifier.check_connection.assert_awaited_once()
 
 
 def _private_message(
@@ -405,3 +410,45 @@ async def test_group_handler_still_reaches_processor_with_private_handler_regist
     processor.process.assert_awaited_once()
     inspector.inspect.assert_not_awaited()
     group_message.answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_private_inspection_logs_result_with_ids_and_without_text(caplog):
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(probability=0.95, is_spam=True, threshold=0.90)
+        )
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    secret = "private-dm-body-not-logged"
+    message = _private_message(text=secret)
+
+    with caplog.at_level(logging.INFO):
+        await callback(message)
+
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "private message inspected" in joined
+    assert "user_id=42" in joined
+    assert "chat_id=7" in joined
+    assert "is_spam=True" in joined
+    assert secret not in joined
+
+
+@pytest.mark.asyncio
+async def test_private_inspection_failure_logs_ids_without_text(caplog):
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(side_effect=JevError("payload-secret"))
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    secret = "private-dm-body-not-logged"
+    message = _private_message(text=secret)
+
+    with caplog.at_level(logging.INFO):
+        await callback(message)
+
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "user_id=42" in joined
+    assert "chat_id=7" in joined
+    assert "JevError" in joined
+    assert secret not in joined
+    assert "payload-secret" not in joined

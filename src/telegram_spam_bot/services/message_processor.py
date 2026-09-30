@@ -107,29 +107,50 @@ class MessageProcessor:
             raise ValueError("text must be non-empty")
 
         async with self._user_locks.hold(user_id):
-            existing = await self._users.get(user_id)
-            if existing is not None and existing.spam_detected_at is not None:
-                return ProcessResult("spam_detected", existing.spam_probability)
+            result = await self._process_locked(
+                chat_id, chat_type, title, user_id, text
+            )
 
-            await self._groups.upsert_observed(chat_id, title, chat_type)
-            counters = await self._users.record_eligible_message(user_id)
-            if counters.successful_analysis_count >= self._settings.classify_first_n:
-                return ProcessResult("ignored_limit")
+        logger.info(
+            "message analyzed user_id=%s chat_id=%s status=%s probability=%s",
+            user_id,
+            chat_id,
+            result.status,
+            result.probability,
+        )
+        return result
 
-            try:
-                probability = _validated_probability(
-                    await self._classifier.classify(text)
-                )
-            except Exception as error:
-                # Exceptions may include request payloads; never log their message.
-                logger.warning("Jev classification failed (%s)", type(error).__name__)
-                return ProcessResult("jevs_error")
+    async def _process_locked(
+        self,
+        chat_id: int,
+        chat_type: str,
+        title: str | None,
+        user_id: int,
+        text: str,
+    ) -> ProcessResult:
+        existing = await self._users.get(user_id)
+        if existing is not None and existing.spam_detected_at is not None:
+            return ProcessResult("spam_detected", existing.spam_probability)
 
-            if probability > self._settings.spam_threshold:
-                await self._moderation.ban_everywhere(user_id, probability)
-                return ProcessResult("spam_detected", probability, True)
-            await self._users.record_analysis(user_id, probability)
-            return ProcessResult("not_spam", probability, True)
+        await self._groups.upsert_observed(chat_id, title, chat_type)
+        counters = await self._users.record_eligible_message(user_id)
+        if counters.successful_analysis_count >= self._settings.classify_first_n:
+            return ProcessResult("ignored_limit")
+
+        try:
+            probability = _validated_probability(
+                await self._classifier.classify(text)
+            )
+        except Exception as error:
+            # Exceptions may include request payloads; never log their message.
+            logger.warning("Jev classification failed (%s)", type(error).__name__)
+            return ProcessResult("jevs_error")
+
+        if probability > self._settings.spam_threshold:
+            await self._moderation.ban_everywhere(user_id, probability)
+            return ProcessResult("spam_detected", probability, True)
+        await self._users.record_analysis(user_id, probability)
+        return ProcessResult("not_spam", probability, True)
 
 
 def _validated_probability(value: object) -> float:

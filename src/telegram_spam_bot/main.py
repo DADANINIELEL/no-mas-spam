@@ -63,6 +63,8 @@ async def main() -> None:
 
         # Complete recoverable work before accepting any new message updates.
         await moderation.resume_pending()
+        # Verify Jev connectivity once at startup; a failure is fail-open.
+        await classifier.check_connection()
         await dispatcher.start_polling(
             bot,
             allowed_updates=["message", "my_chat_member"],
