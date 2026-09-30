@@ -28,31 +28,51 @@ def settings(*, threshold=0.90):
 
 
 @pytest.mark.asyncio
-async def test_inspect_reports_probability_and_verdict_below_threshold():
-    classifier = FakeClassifier(0.02)
+async def test_inspect_reports_probability_category_and_verdict_below_threshold():
+    classifier = FakeClassifier(Classification(0.02, "no_spam"))
     inspector = MessageInspector(classifier, settings(threshold=0.90))
 
     result = await inspector.inspect("hola")
 
     assert classifier.calls == ["hola"]
     assert result.probability == 0.02
+    assert result.category == "no_spam"
     assert result.is_spam is False
     assert result.threshold == 0.90
 
 
 @pytest.mark.asyncio
 async def test_inspect_flags_probability_above_threshold():
-    inspector = MessageInspector(FakeClassifier(0.95), settings(threshold=0.90))
+    inspector = MessageInspector(
+        FakeClassifier(Classification(0.95, "spam_estafa")), settings(threshold=0.90)
+    )
 
     result = await inspector.inspect("spam")
 
     assert result.probability == 0.95
+    assert result.category == "spam_estafa"
     assert result.is_spam is True
 
 
 @pytest.mark.asyncio
+async def test_inspect_does_not_flag_academy_above_threshold():
+    inspector = MessageInspector(
+        FakeClassifier(Classification(0.95, "anuncio_academia")),
+        settings(threshold=0.90),
+    )
+
+    result = await inspector.inspect("curso")
+
+    assert result.category == "anuncio_academia"
+    assert result.is_spam is False
+
+
+@pytest.mark.asyncio
 async def test_inspect_does_not_flag_probability_equal_to_threshold():
-    inspector = MessageInspector(FakeClassifier(0.90), settings(threshold=0.90))
+    inspector = MessageInspector(
+        FakeClassifier(Classification(0.90, "spam_publicidad")),
+        settings(threshold=0.90),
+    )
 
     result = await inspector.inspect("borderline")
 

@@ -297,7 +297,9 @@ def _register_private(inspector, allowed_user_id):
 async def test_private_message_from_allowed_user_reports_classification():
     inspector = SimpleNamespace(
         inspect=AsyncMock(
-            return_value=InspectionResult(probability=0.02, is_spam=False, threshold=0.90)
+            return_value=InspectionResult(
+                probability=0.02, category="no_spam", is_spam=False, threshold=0.90
+            )
         )
     )
     callback = _register_private(inspector, allowed_user_id=42)
@@ -307,7 +309,7 @@ async def test_private_message_from_allowed_user_reports_classification():
 
     inspector.inspect.assert_awaited_once_with("hola")
     message.answer.assert_awaited_once_with(
-        "Spam: no\nProbabilidad: 0.0200\nUmbral: 0.90"
+        "Spam: no\nCategoría: no_spam\nProbabilidad: 0.0200\nUmbral: 0.90"
     )
 
 
@@ -315,7 +317,9 @@ async def test_private_message_from_allowed_user_reports_classification():
 async def test_private_caption_is_inspected_when_text_is_absent():
     inspector = SimpleNamespace(
         inspect=AsyncMock(
-            return_value=InspectionResult(probability=0.95, is_spam=True, threshold=0.90)
+            return_value=InspectionResult(
+                probability=0.95, category="spam_estafa", is_spam=True, threshold=0.90
+            )
         )
     )
     callback = _register_private(inspector, allowed_user_id=42)
@@ -325,7 +329,29 @@ async def test_private_caption_is_inspected_when_text_is_absent():
 
     inspector.inspect.assert_awaited_once_with("caption text")
     message.answer.assert_awaited_once_with(
-        "Spam: sí\nProbabilidad: 0.9500\nUmbral: 0.90"
+        "Spam: sí\nCategoría: spam_estafa\nProbabilidad: 0.9500\nUmbral: 0.90"
+    )
+
+
+@pytest.mark.asyncio
+async def test_private_reply_reflects_academy_exemption():
+    inspector = SimpleNamespace(
+        inspect=AsyncMock(
+            return_value=InspectionResult(
+                probability=0.95,
+                category="anuncio_academia",
+                is_spam=False,
+                threshold=0.90,
+            )
+        )
+    )
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message(text="anuncio de curso")
+
+    await callback(message)
+
+    message.answer.assert_awaited_once_with(
+        "Spam: no\nCategoría: anuncio_academia\nProbabilidad: 0.9500\nUmbral: 0.90"
     )
 
 
@@ -375,7 +401,9 @@ async def test_private_handler_coexists_with_group_handler_on_one_router():
     processor = SimpleNamespace(process=AsyncMock())
     inspector = SimpleNamespace(
         inspect=AsyncMock(
-            return_value=InspectionResult(probability=0.02, is_spam=False, threshold=0.90)
+            return_value=InspectionResult(
+                probability=0.02, category="no_spam", is_spam=False, threshold=0.90
+            )
         )
     )
     router = Router()
@@ -387,7 +415,7 @@ async def test_private_handler_coexists_with_group_handler_on_one_router():
 
     inspector.inspect.assert_awaited_once_with("hola")
     private_message.answer.assert_awaited_once_with(
-        "Spam: no\nProbabilidad: 0.0200\nUmbral: 0.90"
+        "Spam: no\nCategoría: no_spam\nProbabilidad: 0.0200\nUmbral: 0.90"
     )
     processor.process.assert_not_awaited()
 
@@ -416,7 +444,9 @@ async def test_group_handler_still_reaches_processor_with_private_handler_regist
 async def test_private_inspection_logs_result_with_ids_and_without_text(caplog):
     inspector = SimpleNamespace(
         inspect=AsyncMock(
-            return_value=InspectionResult(probability=0.95, is_spam=True, threshold=0.90)
+            return_value=InspectionResult(
+                probability=0.95, category="spam_estafa", is_spam=True, threshold=0.90
+            )
         )
     )
     callback = _register_private(inspector, allowed_user_id=42)
@@ -431,6 +461,7 @@ async def test_private_inspection_logs_result_with_ids_and_without_text(caplog):
     assert "user_id=42" in joined
     assert "chat_id=7" in joined
     assert "is_spam=True" in joined
+    assert "category=spam_estafa" in joined
     assert secret not in joined
 
 

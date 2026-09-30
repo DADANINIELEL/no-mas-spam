@@ -296,4 +296,60 @@ async def test_process_logs_analysis_with_ids_and_without_text(database, caplog)
     assert "user_id=42" in joined
     assert "chat_id=-1001" in joined
     assert "status=not_spam" in joined
+    assert "category=no_spam" in joined
     assert secret not in joined
+
+
+@pytest.mark.asyncio
+async def test_academy_ad_above_threshold_is_exempt_and_counted(database):
+    moderation = FakeModeration()
+    users = UserRepository(database)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        FakeClassifier([Classification(0.97, "anuncio_academia")]),
+        moderation,
+        settings(first_n=1),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "curso de python")
+
+    assert result.status == "exempt_ad"
+    assert result.category == "anuncio_academia"
+    assert result.classified is True
+    assert moderation.calls == []
+    assert (await users.get(42)).successful_analysis_count == 1
+
+
+@pytest.mark.asyncio
+async def test_spam_category_above_threshold_is_moderated(database):
+    moderation = FakeModeration()
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.97, "spam_estafa")]),
+        moderation,
+        settings(first_n=1),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "gana cripto")
+
+    assert result.status == "spam_detected"
+    assert result.category == "spam_estafa"
+    assert moderation.calls == [(42, 0.97)]
+
+
+@pytest.mark.asyncio
+async def test_academy_category_below_threshold_is_not_spam(database):
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.10, "anuncio_academia")]),
+        FakeModeration(),
+        settings(first_n=1),
+    )
+
+    result = await processor.process(-1001, "group", None, 42, "curso de python")
+
+    assert result.status == "not_spam"
+    assert result.category == "anuncio_academia"

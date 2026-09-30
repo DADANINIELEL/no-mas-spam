@@ -9,7 +9,10 @@ from typing import AsyncIterator, Literal, Protocol
 
 from telegram_spam_bot.config import Settings
 from telegram_spam_bot.repositories import GroupRepository, UserRepository
-from telegram_spam_bot.services.classification import Classification
+from telegram_spam_bot.services.classification import (
+    Classification,
+    is_actionable_spam,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -18,6 +21,7 @@ ProcessStatus = Literal[
     "ignored_limit",
     "jevs_error",
     "not_spam",
+    "exempt_ad",
     "spam_detected",
 ]
 
@@ -27,6 +31,7 @@ class ProcessResult:
     status: ProcessStatus
     probability: float | None = None
     classified_this_call: bool = False
+    category: str | None = None
 
     @property
     def classified(self) -> bool:
@@ -113,10 +118,11 @@ class MessageProcessor:
             )
 
         logger.info(
-            "message analyzed user_id=%s chat_id=%s status=%s probability=%s",
+            "message analyzed user_id=%s chat_id=%s status=%s category=%s probability=%s",
             user_id,
             chat_id,
             result.status,
+            result.category,
             result.probability,
         )
         return result
@@ -146,11 +152,17 @@ class MessageProcessor:
             logger.warning("Jev classification failed (%s)", type(error).__name__)
             return ProcessResult("jevs_error")
 
-        if probability > self._settings.spam_threshold:
+        if is_actionable_spam(classification, self._settings.spam_threshold):
             await self._moderation.ban_everywhere(user_id, probability)
-            return ProcessResult("spam_detected", probability, True)
+            return ProcessResult(
+                "spam_detected", probability, True, classification.category
+            )
         await self._users.record_analysis(user_id, probability)
-        return ProcessResult("not_spam", probability, True)
+        if probability > self._settings.spam_threshold:
+            return ProcessResult(
+                "exempt_ad", probability, True, classification.category
+            )
+        return ProcessResult("not_spam", probability, True, classification.category)
 
 
 def _validated_probability(value: object) -> float:

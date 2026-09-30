@@ -3,12 +3,14 @@
 from dataclasses import dataclass
 
 from telegram_spam_bot.config import Settings
+from telegram_spam_bot.services.classification import is_actionable_spam
 from telegram_spam_bot.services.message_processor import Classifier
 
 
 @dataclass(frozen=True)
 class InspectionResult:
     probability: float
+    category: str
     is_spam: bool
     threshold: float
 
@@ -25,6 +27,7 @@ class MessageInspector:
         threshold = self._settings.spam_threshold
         return InspectionResult(
             probability=classification.probability,
-            is_spam=classification.probability > threshold,
+            category=classification.category,
+            is_spam=is_actionable_spam(classification, threshold),
             threshold=threshold,
         )

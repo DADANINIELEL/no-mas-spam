@@ -51,10 +51,11 @@ def register_private_inspection_handlers(
             return
 
         logger.info(
-            "private message inspected user_id=%s chat_id=%s is_spam=%s probability=%s",
+            "private message inspected user_id=%s chat_id=%s is_spam=%s category=%s probability=%s",
             user.id,
             message.chat.id,
             result.is_spam,
+            result.category,
             result.probability,
         )
         await message.answer(_format_result(result))
@@ -66,6 +67,7 @@ def _format_result(result: InspectionResult) -> str:
     verdict = "sí" if result.is_spam else "no"
     return (
         f"Spam: {verdict}\n"
+        f"Categoría: {result.category}\n"
         f"Probabilidad: {result.probability:.4f}\n"
         f"Umbral: {result.threshold:.2f}"
     )
