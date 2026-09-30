@@ -2,8 +2,9 @@
 
 This bot evaluates eligible messages in Telegram groups with OpenCode Zen's Jev
 classifier. When a user's spam probability is strictly above the configured
-threshold, it attempts to ban that user in every active group where the bot is
-present.
+threshold and the message is not an `anuncio_academia` advertisement, it
+attempts to ban that user in every active group where the bot is present.
+Academy and course advertisements above the threshold are exempt.
 
 ## Requirements and setup
 
@@ -75,7 +76,7 @@ deployment through Dokploy's GitHub integration/webhook.
 | `JEV_MODEL` | No | `jev-1.13`. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
 | `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. |
-| `SPAM_THRESHOLD` | No | `0.90`; a ban is attempted only when probability is strictly greater. |
+| `SPAM_THRESHOLD` | No | `0.90`; a ban is attempted only when probability is strictly greater **and** the category is not `anuncio_academia`. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
 | `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
@@ -93,11 +94,13 @@ successful analysis slots. Once spam is detected, later messages do not trigger
 further classification for that user.
 
 As an optional diagnostics aid, the user ID in `DANIEL` can send private
-messages to the bot and receive the Jev probability, the strict-threshold
-verdict, and the configured threshold. That private path is read-only: it does
-not change counters, persist anything about the message, or attempt bans. Other
-private chats are ignored, and the feature is inactive when `DANIEL` is unset or
-empty.
+messages to the bot and receive a `Spam` verdict (`sí`/`no`), the category, the
+Jev probability, and the configured threshold. The `Spam` verdict reflects the
+full ban policy: it is `sí` only when the probability is strictly above the
+threshold and the category is not `anuncio_academia`. That private path is
+read-only: it does not change counters, persist anything about the message, or
+attempt bans. Other private chats are ignored, and the feature is inactive when
+`DANIEL` is unset or empty.
 
 ## Privacy and moderation behavior
 
@@ -111,15 +114,17 @@ The bot does not persist or log message bodies, captions, or authorization
 secrets. SQLite stores operational metadata needed for moderation: Telegram
 user/group IDs, group registration metadata, global message/analysis counters,
 the numeric spam probability, and per-group ban/notice outcomes and safe error
-codes. Keep the database and its backups access-controlled. Logs contain analysis outcomes, the normalized category, Telegram chat/user IDs,
-HTTP status codes, and technical error categories — never message bodies,
-captions, or response content.
+codes. Keep the database and its backups access-controlled. Logs contain
+analysis outcomes, the normalized category, Telegram chat/user IDs, HTTP status
+codes, and technical error categories — never message bodies, captions, or
+response content.
 
 At startup the bot probes Jev once with a fixed, non-user text and logs whether
 the connection and credentials work. Each Jev call also logs its HTTP status or
 connection error, so connectivity can be verified from the logs at any time.
 
-When a probability exceeds the threshold, the bot attempts
+When a probability is strictly above the threshold and the category is not
+`anuncio_academia`, the bot attempts
 `banChatMember(chat_id, user_id, revoke_messages=True)` for every active group
 and sends a separate outcome notice in each group where sending is permitted.
 Ban and notice results are recorded independently; Telegram calls and SQLite
