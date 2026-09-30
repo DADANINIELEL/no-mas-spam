@@ -134,3 +134,54 @@ def test_rejects_non_integer_daniel_without_exposing_value(monkeypatch):
 
     assert "private-daniel-value" not in str(error.value)
     assert error.value.__cause__ is None
+
+
+def test_per_category_threshold_defaults(monkeypatch):
+    _set_required_settings(monkeypatch)
+
+    settings = Settings.from_env()
+
+    assert settings.spam_threshold_estafa == 0.50
+    assert settings.spam_threshold_publicidad == 0.70
+
+
+def test_per_category_thresholds_parse_from_env(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("SPAM_THRESHOLD_ESTAFA", "0.4")
+    monkeypatch.setenv("SPAM_THRESHOLD_PUBLICIDAD", "0.6")
+
+    settings = Settings.from_env()
+
+    assert settings.spam_threshold_estafa == 0.4
+    assert settings.spam_threshold_publicidad == 0.6
+
+
+@pytest.mark.parametrize(
+    "name", ["SPAM_THRESHOLD_ESTAFA", "SPAM_THRESHOLD_PUBLICIDAD"]
+)
+def test_rejects_out_of_range_category_threshold_without_exposing_value(
+    monkeypatch, name
+):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv(name, "1.5")
+
+    with pytest.raises(ValueError, match=name) as error:
+        Settings.from_env()
+
+    assert "1.5" not in str(error.value)
+
+
+def test_threshold_for_maps_categories(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("SPAM_THRESHOLD", "0.9")
+    monkeypatch.setenv("SPAM_THRESHOLD_ESTAFA", "0.5")
+    monkeypatch.setenv("SPAM_THRESHOLD_PUBLICIDAD", "0.7")
+
+    settings = Settings.from_env()
+
+    assert settings.threshold_for("spam_estafa") == 0.5
+    assert settings.threshold_for("spam_publicidad") == 0.7
+    assert settings.threshold_for("no_spam") == 0.9
+    assert settings.threshold_for("otro") == 0.9
+    assert settings.threshold_for("anuncio_academia") == 0.9
+    assert settings.threshold_for("desconocida") == 0.9

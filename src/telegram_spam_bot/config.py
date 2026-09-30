@@ -19,7 +19,17 @@ class Settings:
     spam_threshold: float
     jev_timeout_seconds: float
     log_level: str
+    spam_threshold_estafa: float = 0.50
+    spam_threshold_publicidad: float = 0.70
     daniel_user_id: int | None = None
+
+    def threshold_for(self, category: str) -> float:
+        """Return the ban threshold that applies to a category."""
+        if category == "spam_estafa":
+            return self.spam_threshold_estafa
+        if category == "spam_publicidad":
+            return self.spam_threshold_publicidad
+        return self.spam_threshold
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -46,6 +56,14 @@ class Settings:
         if not 0 <= spam_threshold <= 1:
             raise ValueError("SPAM_THRESHOLD must be between 0 and 1")
 
+        spam_threshold_estafa = _float("SPAM_THRESHOLD_ESTAFA", 0.50)
+        if not 0 <= spam_threshold_estafa <= 1:
+            raise ValueError("SPAM_THRESHOLD_ESTAFA must be between 0 and 1")
+
+        spam_threshold_publicidad = _float("SPAM_THRESHOLD_PUBLICIDAD", 0.70)
+        if not 0 <= spam_threshold_publicidad <= 1:
+            raise ValueError("SPAM_THRESHOLD_PUBLICIDAD must be between 0 and 1")
+
         jev_timeout_seconds = _float("JEV_TIMEOUT_SECONDS", 30.0)
         if not math.isfinite(jev_timeout_seconds) or jev_timeout_seconds <= 0:
             raise ValueError("JEV_TIMEOUT_SECONDS must be positive")
@@ -58,6 +76,8 @@ class Settings:
             db_path=os.getenv("DB_PATH", "./data/bot.sqlite3"),
             classify_first_n=classify_first_n,
             spam_threshold=spam_threshold,
+            spam_threshold_estafa=spam_threshold_estafa,
+            spam_threshold_publicidad=spam_threshold_publicidad,
             jev_timeout_seconds=jev_timeout_seconds,
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             daniel_user_id=_optional_int("DANIEL"),
