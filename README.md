@@ -76,7 +76,9 @@ deployment through Dokploy's GitHub integration/webhook.
 | `JEV_MODEL` | No | `jev-1.13`. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
 | `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. |
-| `SPAM_THRESHOLD` | No | `0.90`; a ban is attempted only when probability is strictly greater **and** the category is not `anuncio_academia`. |
+| `SPAM_THRESHOLD` | No | `0.90`; default ban threshold for `no_spam` and `otro`. |
+| `SPAM_THRESHOLD_ESTAFA` | No | `0.50`; ban threshold applied to `spam_estafa`. |
+| `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; ban threshold applied to `spam_publicidad`. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
 | `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
@@ -84,10 +86,14 @@ deployment through Dokploy's GitHub integration/webhook.
 Only non-empty text messages and captions from eligible human non-admin group
 members are classified. Each message is classified with two Jev questions: a
 spam probability (`is_spam`) and a category among `no_spam`, `anuncio_academia`,
-`spam_estafa`, `spam_publicidad`, and `otro`. A ban is attempted only when
-`is_spam` is strictly above `SPAM_THRESHOLD` **and** the category is not
-`anuncio_academia`, so legitimate academy and course advertisements (computer
-science, public-exam prep, languages) are treated as valid. That case is
+`spam_estafa`, `spam_publicidad`, and `otro`. The `is_spam` question carries
+explicit criteria that treat guaranteed-return testimonials, trading/investment
+referrals, and unsolicited recruitment as spam, so scam patterns are scored
+higher. A ban is attempted only when `is_spam` is strictly above the threshold
+that applies to its category (`spam_estafa` 0.50, `spam_publicidad` 0.70,
+otherwise `SPAM_THRESHOLD`) **and** the category is not `anuncio_academia`, so
+legitimate academy and course advertisements (computer science, public-exam
+prep, languages) are treated as valid. That case is
 reported with the `exempt_ad` status. A Jev failure is fail-open: the message is
 not banned for that failure, and the failed call does not use one of the user's
 successful analysis slots. Once spam is detected, later messages do not trigger
