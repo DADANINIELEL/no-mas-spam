@@ -173,6 +173,11 @@ def _is_missing_moderation_rights(error: TelegramBadRequest) -> bool:
     )
 
 
+def is_permission_error(error: Exception) -> bool:
+    """Whether a Telegram error means the bot lacks the required admin rights."""
+    return _classify_error(error).status == "permissions_insufficient"
+
+
 def _notice_text(user_id: int, ban_status: str) -> str:
     profile = f"Perfil del usuario: tg://user?id={user_id}."
     if ban_status == "banned":

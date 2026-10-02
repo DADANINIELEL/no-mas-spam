@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from aiogram import Router
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
@@ -13,6 +14,7 @@ from telegram_spam_bot.handlers.private import register_private_inspection_handl
 from telegram_spam_bot.repositories import GroupRepository
 from telegram_spam_bot.services.inspector import InspectionResult
 from telegram_spam_bot.services.jev import JevError
+from telegram_spam_bot.services.message_processor import ProcessResult
 
 
 def _message(
@@ -23,6 +25,7 @@ def _message(
     user_id=42,
     is_bot=False,
     sender_chat=None,
+    message_id=101,
     **service_fields,
 ):
     return SimpleNamespace(
@@ -33,6 +36,7 @@ def _message(
             else SimpleNamespace(id=user_id, is_bot=is_bot)
         ),
         sender_chat=sender_chat,
+        message_id=message_id,
         text=text,
         caption=caption,
         **service_fields,
@@ -132,6 +136,139 @@ async def test_membership_lookup_error_safely_skips_classification():
     await router.message.handlers[0].callback(_message())
 
     processor.process.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_spam_detection_deletes_the_triggering_message():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(),
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("spam_detected", 0.97))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.handlers[0].callback(_message(message_id=555))
+
+    bot.delete_message.assert_awaited_once_with(chat_id=-1001, message_id=555)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status",
+    ["not_spam", "exempt_ad", "ignored_limit", "jevs_error"],
+)
+async def test_non_spam_results_do_not_delete_the_message(status):
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(),
+    )
+    processor = SimpleNamespace(process=AsyncMock(return_value=ProcessResult(status)))
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.handlers[0].callback(_message())
+
+    bot.delete_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_failure_is_logged_without_message_text(caplog):
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(side_effect=RuntimeError("payload-secret")),
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("spam_detected", 0.97))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+    secret = "spam-body-not-logged"
+
+    with caplog.at_level(logging.WARNING):
+        await router.message.handlers[0].callback(_message(text=secret))
+
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "deletion failed" in joined
+    assert "RuntimeError" in joined
+    assert secret not in joined
+    assert "payload-secret" not in joined
+
+
+@pytest.mark.asyncio
+async def test_delete_permission_failure_posts_warning_in_group():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(
+            side_effect=TelegramForbiddenError(None, "not enough rights")
+        ),
+        send_message=AsyncMock(),
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("spam_detected", 0.97))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+    secret = "spam-body-not-logged"
+
+    await router.message.handlers[0].callback(_message(text=secret))
+
+    bot.send_message.assert_awaited_once()
+    sent = bot.send_message.await_args.kwargs
+    assert sent["chat_id"] == -1001
+    assert "Borrar mensajes" in sent["text"]
+    assert secret not in sent["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError("boom"),
+        TelegramBadRequest(None, "message to delete not found"),
+    ],
+)
+async def test_delete_non_permission_failure_does_not_post_warning(error):
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(side_effect=error),
+        send_message=AsyncMock(),
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("spam_detected", 0.97))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.handlers[0].callback(_message())
+
+    bot.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_warning_send_failure_does_not_break_handler(caplog):
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(
+            side_effect=TelegramForbiddenError(None, "not enough rights")
+        ),
+        send_message=AsyncMock(side_effect=RuntimeError("payload-secret")),
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("spam_detected", 0.97))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    with caplog.at_level(logging.WARNING):
+        await router.message.handlers[0].callback(_message(text="spam-body"))
+
+    bot.send_message.assert_awaited_once()
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "payload-secret" not in joined
+    assert "spam-body" not in joined
 
 
 @pytest.mark.asyncio

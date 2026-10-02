@@ -130,13 +130,17 @@ the connection and credentials work. Each Jev call also logs its HTTP status or
 connection error, so connectivity can be verified from the logs at any time.
 
 When a probability is strictly above the threshold and the category is not
-`anuncio_academia`, the bot attempts
+`anuncio_academia`, the bot deletes the message that triggered the detection
+and attempts
 `banChatMember(chat_id, user_id, revoke_messages=True)` for every active group
 and sends a separate outcome notice in each group where sending is permitted.
-Ban and notice results are recorded independently; Telegram calls and SQLite
-cannot provide exactly-once delivery if the process stops mid-operation.
-Telegram only supports revoking messages in its recent-history window (up to
-48 hours); `revoke_messages=True` cannot remove older messages.
+Deleting the triggering message requires the "Delete messages" administrator
+right; if the deletion fails for lack of that right, the bot posts a warning
+in the group asking administrators to grant it.
+`revoke_messages=True` only revokes the removed user's access to
+messages sent before the ban and never removes the spam for the rest of the
+group. Ban and notice results are recorded independently; Telegram calls and
+SQLite cannot provide exactly-once delivery if the process stops mid-operation.
 
 ## License
 
