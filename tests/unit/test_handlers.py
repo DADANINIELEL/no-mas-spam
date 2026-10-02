@@ -240,6 +240,14 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
         def __init__(self, database):
             pass
 
+        async def count_active(self):
+            events.append("count_active")
+            return 0
+
+        async def count(self):
+            events.append("count_users")
+            return 0
+
     monkeypatch.setattr(app, "GroupRepository", FakeRepository)
     monkeypatch.setattr(app, "UserRepository", FakeRepository)
     monkeypatch.setattr(app, "ModerationRepository", FakeRepository)
@@ -256,6 +264,7 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
 
     settings_loader.assert_called_once_with()
     assert events.index("resume") < events.index("poll")
+    assert events.index("count_users") < events.index("poll")
     assert events[-3:] == ["telegram.close", "jev.close", "db.close"]
     bot_session.close.assert_awaited_once()
     jev_session.close.assert_awaited_once()

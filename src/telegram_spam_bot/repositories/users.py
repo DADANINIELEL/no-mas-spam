@@ -62,6 +62,12 @@ class UserRepository:
                 (probability, _utc_now(), user_id),
             )
 
+    async def count(self) -> int:
+        async with database_lock(self._database):
+            cursor = await self._database.execute("SELECT COUNT(*) FROM users")
+            row = await cursor.fetchone()
+        return int(row[0])
+
     async def get(self, user_id: int) -> UserCounters | None:
         async with database_lock(self._database):
             return await self._get(user_id)

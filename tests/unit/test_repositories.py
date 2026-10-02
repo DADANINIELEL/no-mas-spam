@@ -118,6 +118,30 @@ async def test_observed_group_updates_metadata_without_reactivating_inactive_gro
 
 
 @pytest.mark.asyncio
+async def test_group_count_active_excludes_inactive_groups(database):
+    groups = GroupRepository(database)
+    assert await groups.count_active() == 0
+
+    await groups.set_membership(-1001, "Active one", "supergroup", "member", True)
+    await groups.set_membership(-1002, "Active two", "group", "administrator", True)
+    await groups.set_membership(-1003, "Departed", "group", "left", False)
+
+    assert await groups.count_active() == 2
+
+
+@pytest.mark.asyncio
+async def test_user_count_returns_zero_then_distinct_user_total(database):
+    users = UserRepository(database)
+    assert await users.count() == 0
+
+    for user_id in (42, 43, 44):
+        await users.record_eligible_message(user_id)
+    await users.record_eligible_message(42)
+
+    assert await users.count() == 3
+
+
+@pytest.mark.asyncio
 async def test_observed_group_creates_active_row_with_nullable_title(database):
     groups = GroupRepository(database)
     await groups.upsert_observed(-1003, None, "group")

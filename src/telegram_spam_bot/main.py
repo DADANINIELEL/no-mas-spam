@@ -23,6 +23,22 @@ from telegram_spam_bot.services.message_processor import MessageProcessor
 from telegram_spam_bot.services.moderation import ModerationService
 
 
+logger = logging.getLogger(__name__)
+
+
+async def log_startup_status(
+    groups: GroupRepository, users: UserRepository
+) -> None:
+    """Log how many groups the bot currently belongs to and how many users exist."""
+    active_groups = await groups.count_active()
+    total_users = await users.count()
+    logger.info(
+        "Startup: %s active groups, %s users in database",
+        active_groups,
+        total_users,
+    )
+
+
 async def main() -> None:
     """Load configuration, initialize dependencies, poll, and close resources."""
     # Settings.from_env loads .env before validating the required credentials.
@@ -65,6 +81,7 @@ async def main() -> None:
         await moderation.resume_pending()
         # Verify Jev connectivity once at startup; a failure is fail-open.
         await classifier.check_connection()
+        await log_startup_status(groups, users)
         await dispatcher.start_polling(
             bot,
             allowed_updates=["message", "my_chat_member"],

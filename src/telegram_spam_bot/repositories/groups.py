@@ -69,6 +69,14 @@ class GroupRepository:
                 (chat_id, title, chat_type, int(active), now, now),
             )
 
+    async def count_active(self) -> int:
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                "SELECT COUNT(*) FROM groups WHERE is_active = 1"
+            )
+            row = await cursor.fetchone()
+        return int(row[0])
+
     async def list_active(self) -> list[Group]:
         async with database_lock(self._database):
             cursor = await self._database.execute(
