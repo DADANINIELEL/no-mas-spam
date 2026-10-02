@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS moderation_attempts (
         notice_status IN ('pending', 'sent', 'failed', 'terminal_failed')
     ),
     last_error TEXT,
+    spam_category TEXT,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, chat_id)
 );
@@ -66,6 +67,7 @@ async def open_database(path: Path) -> aiosqlite.Connection:
         await connection.execute("PRAGMA journal_mode = WAL")
         await connection.executescript(_SCHEMA)
         await _migrate_moderation_notice_status(connection)
+        await _migrate_moderation_spam_category(connection)
         connection._telegram_spam_bot_lock = asyncio.Lock()
         return connection
     except BaseException:
@@ -125,6 +127,23 @@ async def _migrate_moderation_notice_status(
     except BaseException:
         await connection.rollback()
         raise
+
+
+async def _migrate_moderation_spam_category(
+    connection: aiosqlite.Connection,
+) -> None:
+    """Add the notice category column on databases created by the old schema."""
+    cursor = await connection.execute(
+        "SELECT sql FROM sqlite_master "
+        "WHERE type = 'table' AND name = 'moderation_attempts'"
+    )
+    row = await cursor.fetchone()
+    if row is None or "spam_category" in row["sql"]:
+        return
+
+    await connection.execute(
+        "ALTER TABLE moderation_attempts ADD COLUMN spam_category TEXT"
+    )
 
 
 def database_lock(connection: aiosqlite.Connection) -> asyncio.Lock:

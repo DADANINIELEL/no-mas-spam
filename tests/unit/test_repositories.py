@@ -162,6 +162,36 @@ async def test_pending_attempts_are_unique_per_user_and_group(database, groups):
 
 
 @pytest.mark.asyncio
+async def test_record_spam_detection_persists_category_for_pending_notices(
+    database, groups
+):
+    moderation = ModerationRepository(database)
+
+    await moderation.record_spam_detection(42, 0.97, "spam_estafa", groups)
+
+    pending = await moderation.list_pending()
+    assert [(attempt.user_id, attempt.chat_id) for attempt in pending] == [
+        (42, groups[0].chat_id),
+        (42, groups[1].chat_id),
+    ]
+    assert [attempt.spam_category for attempt in pending] == [
+        "spam_estafa",
+        "spam_estafa",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_seeded_attempts_expose_null_category(database, groups):
+    moderation = ModerationRepository(database)
+
+    await moderation.seed_attempts(42, groups)
+
+    pending = await moderation.list_pending()
+    assert pending
+    assert all(attempt.spam_category is None for attempt in pending)
+
+
+@pytest.mark.asyncio
 async def test_pending_attempt_filter_keeps_notice_work_after_permanent_ban_failure(
     database, groups
 ):
@@ -305,5 +335,55 @@ async def test_open_database_migrates_legacy_notice_status_constraint(database_p
             "telegram_permissions_insufficient",
         )
         assert await moderation.list_pending() == []
+    finally:
+        await migrated.close()
+
+
+@pytest.mark.asyncio
+async def test_open_database_adds_spam_category_to_modern_legacy_attempts(
+    database_path,
+):
+    database_path.parent.mkdir(parents=True)
+    legacy = await aiosqlite.connect(database_path)
+    await legacy.executescript(
+        """
+        CREATE TABLE users (user_id INTEGER PRIMARY KEY);
+        CREATE TABLE groups (chat_id INTEGER PRIMARY KEY);
+        CREATE TABLE moderation_attempts (
+            user_id INTEGER NOT NULL REFERENCES users(user_id),
+            chat_id INTEGER NOT NULL REFERENCES groups(chat_id),
+            ban_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                ban_status IN (
+                    'pending', 'banned', 'permissions_insufficient',
+                    'retryable_error', 'terminal_error'
+                )
+            ),
+            notice_status TEXT NOT NULL DEFAULT 'pending' CHECK (
+                notice_status IN (
+                    'pending', 'sent', 'failed', 'terminal_failed'
+                )
+            ),
+            last_error TEXT,
+            updated_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, chat_id)
+        );
+        INSERT INTO users (user_id) VALUES (71);
+        INSERT INTO groups (chat_id) VALUES (-7001);
+        INSERT INTO moderation_attempts
+            (user_id, chat_id, ban_status, notice_status, updated_at)
+        VALUES (71, -7001, 'banned', 'failed', '2026-09-30T00:00:00+00:00');
+        """
+    )
+    await legacy.commit()
+    await legacy.close()
+
+    migrated = await open_database(database_path)
+    try:
+        columns = await (
+            await migrated.execute("PRAGMA table_info(moderation_attempts)")
+        ).fetchall()
+        assert "spam_category" in {column[1] for column in columns}
+        pending = await ModerationRepository(migrated).list_pending()
+        assert [attempt.spam_category for attempt in pending] == [None]
     finally:
         await migrated.close()

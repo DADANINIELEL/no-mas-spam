@@ -13,6 +13,7 @@ from telegram_spam_bot.services.classification import (
     Classification,
     is_actionable_spam,
 )
+from telegram_spam_bot.services.moderation import UserDisplay
 
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,14 @@ class Classifier(Protocol):
 
 
 class Moderation(Protocol):
-    async def ban_everywhere(self, user_id: int, spam_probability: float) -> None: ...
+    async def ban_everywhere(
+        self,
+        user_id: int,
+        spam_probability: float,
+        *,
+        category: str | None = None,
+        display: UserDisplay | None = None,
+    ) -> None: ...
 
 
 @dataclass
@@ -105,6 +113,7 @@ class MessageProcessor:
         title: str | None,
         user_id: int,
         text: str,
+        display: UserDisplay | None = None,
     ) -> ProcessResult:
         """Classify one handler-validated group message without retaining its text."""
         if chat_type not in {"group", "supergroup"}:
@@ -114,7 +123,7 @@ class MessageProcessor:
 
         async with self._user_locks.hold(user_id):
             result = await self._process_locked(
-                chat_id, chat_type, title, user_id, text
+                chat_id, chat_type, title, user_id, text, display
             )
 
         logger.info(
@@ -134,6 +143,7 @@ class MessageProcessor:
         title: str | None,
         user_id: int,
         text: str,
+        display: UserDisplay | None = None,
     ) -> ProcessResult:
         existing = await self._users.get(user_id)
         if existing is not None and existing.spam_detected_at is not None:
@@ -155,7 +165,12 @@ class MessageProcessor:
         threshold = self._settings.threshold_for(classification.category)
 
         if is_actionable_spam(classification, threshold):
-            await self._moderation.ban_everywhere(user_id, probability)
+            await self._moderation.ban_everywhere(
+                user_id,
+                probability,
+                category=classification.category,
+                display=display,
+            )
             return ProcessResult(
                 "spam_detected", probability, True, classification.category
             )

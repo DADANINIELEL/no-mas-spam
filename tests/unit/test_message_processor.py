@@ -9,6 +9,7 @@ import pytest
 from telegram_spam_bot.repositories import GroupRepository, UserRepository
 from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.message_processor import MessageProcessor
+from telegram_spam_bot.services.moderation import UserDisplay
 
 
 class FakeClassifier:
@@ -31,8 +32,10 @@ class FakeModeration:
         self.calls = []
         self.users = users
 
-    async def ban_everywhere(self, user_id, spam_probability):
-        self.calls.append((user_id, spam_probability))
+    async def ban_everywhere(
+        self, user_id, spam_probability, *, category=None, display=None
+    ):
+        self.calls.append((user_id, spam_probability, category, display))
         if self.users is not None:
             await self.users.mark_spam_detected(user_id, spam_probability)
 
@@ -198,7 +201,7 @@ async def test_concurrent_spam_detection_triggers_moderation_only_once(database)
     )
 
     assert classifier.calls == 1
-    assert moderation.calls == [(42, 0.99)]
+    assert moderation.calls == [(42, 0.99, "spam_estafa", None)]
     assert sum(result.status == "spam_detected" for result in results) == 4
 
 
@@ -338,7 +341,27 @@ async def test_spam_category_above_threshold_is_moderated(database):
 
     assert result.status == "spam_detected"
     assert result.category == "spam_estafa"
-    assert moderation.calls == [(42, 0.97)]
+    assert moderation.calls == [(42, 0.97, "spam_estafa", None)]
+
+
+@pytest.mark.asyncio
+async def test_spam_detection_forwards_category_and_display_to_moderation(database):
+    display = UserDisplay(username="ana", first_name="Ana", last_name=None)
+    moderation = FakeModeration()
+    processor = MessageProcessor(
+        UserRepository(database),
+        GroupRepository(database),
+        FakeClassifier([Classification(0.97, "spam_publicidad")]),
+        moderation,
+        settings(first_n=1),
+    )
+
+    result = await processor.process(
+        -1001, "group", None, 42, "oferta", display=display
+    )
+
+    assert result.status == "spam_detected"
+    assert moderation.calls == [(42, 0.97, "spam_publicidad", display)]
 
 
 @pytest.mark.asyncio
@@ -372,7 +395,7 @@ async def test_estafa_below_default_threshold_is_moderated(database):
 
     assert result.status == "spam_detected"
     assert result.category == "spam_estafa"
-    assert moderation.calls == [(42, 0.68)]
+    assert moderation.calls == [(42, 0.68, "spam_estafa", None)]
 
 
 @pytest.mark.asyncio

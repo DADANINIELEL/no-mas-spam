@@ -1,6 +1,8 @@
 """Per-group Telegram moderation with persisted restart recovery."""
 
 import asyncio
+import html
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -22,12 +24,28 @@ from telegram_spam_bot.repositories import (
 )
 
 
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class UserDisplay:
+    """In-memory profile fields used to mention a user in group notices."""
+
+    username: str | None
+    first_name: str | None
+    last_name: str | None
+
+
 class TelegramBotProtocol(Protocol):
     async def ban_chat_member(
         self, chat_id: int, user_id: int, revoke_messages: bool = True
     ) -> object: ...
 
-    async def send_message(self, chat_id: int, text: str) -> object: ...
+    async def send_message(
+        self, chat_id: int, text: str, parse_mode: str | None = None
+    ) -> object: ...
+
+    async def get_chat(self, chat_id: int) -> object: ...
 
 
 @dataclass(frozen=True)
@@ -53,18 +71,25 @@ class ModerationService:
         self._attempts = attempts
         self._sleep = sleep_func
 
-    async def ban_everywhere(self, user_id: int, spam_probability: float) -> None:
+    async def ban_everywhere(
+        self,
+        user_id: int,
+        spam_probability: float,
+        *,
+        category: str | None = None,
+        display: UserDisplay | None = None,
+    ) -> None:
         """Persist a spam detection and process one attempt per active group."""
         active_groups = await self._groups.list_active()
         await self._attempts.record_spam_detection(
-            user_id, spam_probability, active_groups
+            user_id, spam_probability, category, active_groups
         )
         active_chat_ids = {group.chat_id for group in active_groups}
 
         pending = await self._attempts.list_pending()
         for attempt in pending:
             if attempt.user_id == user_id and attempt.chat_id in active_chat_ids:
-                await self._process_attempt(attempt)
+                await self._process_attempt(attempt, display)
 
     async def resume_pending(self) -> None:
         """Resume pending ban and notice work, ignoring inactive groups."""
@@ -75,7 +100,9 @@ class ModerationService:
             if attempt.chat_id in active_chat_ids:
                 await self._process_attempt(attempt)
 
-    async def _process_attempt(self, attempt: ModerationAttempt) -> None:
+    async def _process_attempt(
+        self, attempt: ModerationAttempt, display: UserDisplay | None = None
+    ) -> None:
         ban_status = attempt.ban_status
         last_error = attempt.last_error
 
@@ -99,9 +126,13 @@ class ModerationService:
             )
 
         if attempt.notice_status in {"pending", "failed"}:
-            text = _notice_text(attempt.user_id, ban_status)
+            if display is None:
+                display = await self._fetch_display(attempt.user_id)
+            text = _notice_text(attempt, ban_status, display)
             failure = await _call_with_one_retry(
-                lambda: self._bot.send_message(chat_id=attempt.chat_id, text=text),
+                lambda: self._bot.send_message(
+                    chat_id=attempt.chat_id, text=text, parse_mode="HTML"
+                ),
                 self._sleep,
             )
             if failure is None:
@@ -115,6 +146,21 @@ class ModerationService:
                     "failed" if failure.retryable else "terminal_failed",
                     failure.error_code,
                 )
+
+    async def _fetch_display(self, user_id: int) -> UserDisplay | None:
+        """Read the user's profile for notices sent outside the triggering run."""
+        try:
+            chat = await self._bot.get_chat(user_id)
+        except Exception as error:
+            logger.warning(
+                "chat lookup failed user_id=%s (%s)", user_id, type(error).__name__
+            )
+            return None
+        return UserDisplay(
+            username=getattr(chat, "username", None),
+            first_name=getattr(chat, "first_name", None),
+            last_name=getattr(chat, "last_name", None),
+        )
 
 
 async def _call_with_one_retry(
@@ -178,19 +224,47 @@ def is_permission_error(error: Exception) -> bool:
     return _classify_error(error).status == "permissions_insufficient"
 
 
-def _notice_text(user_id: int, ban_status: str) -> str:
-    profile = f"Perfil del usuario: tg://user?id={user_id}."
+def _notice_text(
+    attempt: ModerationAttempt, ban_status: str, display: UserDisplay | None
+) -> str:
+    mention = _mention(attempt.user_id, display)
     if ban_status == "banned":
+        label = _category_label(attempt.spam_category)
         return (
-            f"El usuario {user_id} fue expulsado. La revocación de mensajes puede "
-            f"estar limitada al historial reciente (hasta 48 horas). {profile}"
+            f"El usuario {mention} fue expulsado y eliminado su mensaje por {label}."
         )
     if ban_status == "permissions_insufficient":
         return (
-            f"No se pudo expulsar al usuario {user_id} por falta de permisos de "
-            f"moderación. {profile}"
+            f"No se pudo expulsar al usuario {mention} por falta de permisos de "
+            f"moderación."
         )
     return (
-        f"No se pudo completar la moderación del usuario {user_id} en este grupo. "
-        f"{profile}"
+        f"No se pudo completar la moderación del usuario {mention} en este grupo."
     )
+
+
+def _mention(user_id: int, display: UserDisplay | None) -> str:
+    if display is not None and display.username:
+        return f"@{display.username}"
+    name = ""
+    if display is not None:
+        name = " ".join(
+            part.strip()
+            for part in (display.first_name, display.last_name)
+            if part and part.strip()
+        )
+    if name:
+        return f'<a href="tg://user?id={user_id}">{html.escape(name)}</a>'
+    return f'<a href="tg://user?id={user_id}">{user_id}</a>'
+
+
+_CATEGORY_LABELS = {
+    "spam_estafa": "estafa",
+    "spam_publicidad": "publicidad",
+    "otro": "contenido sospechoso",
+    "no_spam": "spam",
+}
+
+
+def _category_label(category: str | None) -> str:
+    return _CATEGORY_LABELS.get(category, "spam")

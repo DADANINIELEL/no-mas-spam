@@ -14,7 +14,7 @@ from telegram_spam_bot.repositories import (
 )
 from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.message_processor import MessageProcessor
-from telegram_spam_bot.services.moderation import ModerationService
+from telegram_spam_bot.services.moderation import ModerationService, UserDisplay
 
 
 class FakeJev:
@@ -45,11 +45,14 @@ class FakeTelegramBot:
         if errors:
             raise errors.pop(0)
 
-    async def send_message(self, chat_id, text):
-        self.notices.append((chat_id, text))
+    async def send_message(self, chat_id, text, parse_mode=None):
+        self.notices.append((chat_id, text, parse_mode))
         errors = self.notice_errors[chat_id]
         if errors:
             raise errors.pop(0)
+
+    async def get_chat(self, chat_id):
+        raise RuntimeError("profile lookup is not simulated")
 
 
 def settings() -> Settings:
@@ -89,12 +92,17 @@ async def test_three_successful_analyses_trigger_global_moderation_without_savin
     for chat_id in active_ids:
         await groups.set_membership(chat_id, None, "supergroup", "member", True)
     await groups.set_membership(inactive_id, None, "group", "left", False)
+    display = UserDisplay(username="spammer", first_name="Spammer", last_name=None)
 
     results = [
-        await processor.process(chat_id, "supergroup", None, user_id, text)
+        await processor.process(
+            chat_id, "supergroup", None, user_id, text, display=display
+        )
         for chat_id, text in zip((-1001, -1002, -1001), messages)
     ]
-    fourth = await processor.process(-1002, "supergroup", None, user_id, "fourth-body")
+    fourth = await processor.process(
+        -1002, "supergroup", None, user_id, "fourth-body", display=display
+    )
 
     counters = await users.get(user_id)
     assert (counters.eligible_message_count, counters.successful_analysis_count) == (
@@ -110,8 +118,12 @@ async def test_three_successful_analyses_trigger_global_moderation_without_savin
     assert jev.calls == messages
     assert {chat_id for chat_id, _, _ in bot.bans} == active_ids
     assert set(bot.bans) == {(chat_id, user_id, True) for chat_id in active_ids}
-    assert {chat_id for chat_id, _ in bot.notices} == active_ids
-    assert all("48" in text for _, text in bot.notices)
+    assert {chat_id for chat_id, *_ in bot.notices} == active_ids
+    assert all(
+        text == "El usuario @spammer fue expulsado y eliminado su mensaje por spam."
+        for _, text, _ in bot.notices
+    )
+    assert all(parse_mode == "HTML" for _, _, parse_mode in bot.notices)
     assert all(inactive_id != chat_id for chat_id, _, _ in bot.bans)
 
     saved = []
@@ -176,7 +188,12 @@ async def test_detection_and_attempts_commit_atomically_before_telegram_and_resu
 
     assert jev.calls == ["spam body"]
     assert {chat_id for chat_id, _, _ in bot.bans} == {-1001, -1002}
-    assert {chat_id for chat_id, _ in bot.notices} == {-1001, -1002}
+    assert {chat_id for chat_id, *_ in bot.notices} == {-1001, -1002}
+    assert all(
+        "fue expulsado y eliminado su mensaje por spam." in text
+        for _, text, _ in bot.notices
+    )
+    assert all(f"tg://user?id={user_id}" in text for _, text, _ in bot.notices)
     assert await attempts.list_pending() == []
 
 
@@ -242,7 +259,11 @@ async def test_jev_timeout_fails_open_then_composed_moderation_records_group_fai
     assert jev.calls == [timeout_message, valid_message]
     assert {chat_id for chat_id, _, _ in bot.bans} == {-1001, -1002}
     assert all(revoke_messages for _, _, revoke_messages in bot.bans)
-    assert {chat_id for chat_id, _ in bot.notices} == {-1001, -1002}
+    assert {chat_id for chat_id, *_ in bot.notices} == {-1001, -1002}
+    notice_by_chat = {chat_id: text for chat_id, text, _ in bot.notices}
+    assert "por falta de permisos de moderación." in notice_by_chat[-1001]
+    assert "fue expulsado y eliminado su mensaje por spam." in notice_by_chat[-1002]
+    assert all(f"tg://user?id={user_id}" in text for _, text, _ in bot.notices)
     assert (await users.get(user_id)).successful_analysis_count == 1
     outcome_rows = await (
         await database.execute(

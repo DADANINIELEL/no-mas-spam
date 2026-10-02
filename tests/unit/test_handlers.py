@@ -15,6 +15,7 @@ from telegram_spam_bot.repositories import GroupRepository
 from telegram_spam_bot.services.inspector import InspectionResult
 from telegram_spam_bot.services.jev import JevError
 from telegram_spam_bot.services.message_processor import ProcessResult
+from telegram_spam_bot.services.moderation import UserDisplay
 
 
 def _message(
@@ -26,6 +27,9 @@ def _message(
     is_bot=False,
     sender_chat=None,
     message_id=101,
+    username=None,
+    first_name="Test",
+    last_name=None,
     **service_fields,
 ):
     return SimpleNamespace(
@@ -33,7 +37,13 @@ def _message(
         from_user=(
             None
             if user_id is None
-            else SimpleNamespace(id=user_id, is_bot=is_bot)
+            else SimpleNamespace(
+                id=user_id,
+                is_bot=is_bot,
+                username=username,
+                first_name=first_name,
+                last_name=last_name,
+            )
         ),
         sender_chat=sender_chat,
         message_id=message_id,
@@ -76,8 +86,28 @@ async def test_text_and_caption_from_group_humans_reach_processor(
         title="Example",
         user_id=42,
         text=expected_content,
+        display=UserDisplay(username=None, first_name="Test", last_name=None),
     )
     bot.get_chat_member.assert_awaited_once_with(chat_id=-1001, user_id=42)
+
+
+@pytest.mark.asyncio
+async def test_author_profile_reaches_processor_for_group_mentions():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(process=AsyncMock())
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.handlers[0].callback(
+        _message(username="juana", first_name="Juana", last_name="Pérez")
+    )
+
+    display = processor.process.await_args.kwargs["display"]
+    assert display == UserDisplay(
+        username="juana", first_name="Juana", last_name="Pérez"
+    )
 
 
 @pytest.mark.asyncio

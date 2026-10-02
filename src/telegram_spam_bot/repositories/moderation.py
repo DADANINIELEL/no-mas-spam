@@ -46,6 +46,7 @@ class ModerationAttempt:
     notice_status: str
     last_error: str | None
     updated_at: str
+    spam_category: str | None = None
 
 
 class ModerationRepository:
@@ -81,6 +82,7 @@ class ModerationRepository:
         self,
         user_id: int,
         spam_probability: float,
+        category: str | None,
         groups: Iterable[Group],
     ) -> None:
         """Atomically persist the successful spam analysis and its group work."""
@@ -114,11 +116,12 @@ class ModerationRepository:
                     await self._database.execute(
                         """
                         INSERT INTO moderation_attempts
-                            (user_id, chat_id, ban_status, notice_status, updated_at)
-                        VALUES (?, ?, 'pending', 'pending', ?)
+                            (user_id, chat_id, ban_status, notice_status,
+                             spam_category, updated_at)
+                        VALUES (?, ?, 'pending', 'pending', ?, ?)
                         ON CONFLICT(user_id, chat_id) DO NOTHING
                         """,
-                        (user_id, group.chat_id, now),
+                        (user_id, group.chat_id, category, now),
                     )
                 await self._database.commit()
             except BaseException:
@@ -143,7 +146,8 @@ class ModerationRepository:
         async with database_lock(self._database):
             cursor = await self._database.execute(
                 """
-                SELECT user_id, chat_id, ban_status, notice_status, last_error, updated_at
+                SELECT user_id, chat_id, ban_status, notice_status, last_error,
+                       updated_at, spam_category
                 FROM moderation_attempts
                 WHERE ban_status IN ('pending', 'retryable_error')
                    OR notice_status IN ('pending', 'failed')
@@ -159,6 +163,7 @@ class ModerationRepository:
                 notice_status=row["notice_status"],
                 last_error=row["last_error"],
                 updated_at=row["updated_at"],
+                spam_category=row["spam_category"],
             )
             for row in rows
         ]

@@ -119,8 +119,9 @@ an external service.
 The bot does not persist or log message bodies, captions, or authorization
 secrets. SQLite stores operational metadata needed for moderation: Telegram
 user/group IDs, group registration metadata, global message/analysis counters,
-the numeric spam probability, and per-group ban/notice outcomes and safe error
-codes. Keep the database and its backups access-controlled. Logs contain
+the numeric spam probability, the normalized spam category, and per-group
+ban/notice outcomes and safe error codes. Keep the database and its backups
+access-controlled. Logs contain
 analysis outcomes, the normalized category, Telegram chat/user IDs, HTTP status
 codes, and technical error categories — never message bodies, captions, or
 response content.

@@ -6,7 +6,7 @@ from aiogram import Bot, F, Router
 from aiogram.types import Message
 
 from telegram_spam_bot.services.message_processor import MessageProcessor
-from telegram_spam_bot.services.moderation import is_permission_error
+from telegram_spam_bot.services.moderation import UserDisplay, is_permission_error
 
 
 logger = logging.getLogger(__name__)
@@ -108,12 +108,18 @@ def register_message_handlers(
         if membership.status in {"creator", "administrator"}:
             return
 
+        display = UserDisplay(
+            username=user.username,
+            first_name=user.first_name,
+            last_name=user.last_name,
+        )
         result = await processor.process(
             chat_id=chat.id,
             chat_type=chat.type,
             title=chat.title,
             user_id=user.id,
             text=content,
+            display=display,
         )
         # revoke_messages does not remove the spam for other members, so the
         # triggering message must be deleted explicitly.
