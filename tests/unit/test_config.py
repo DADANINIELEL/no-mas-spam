@@ -104,6 +104,56 @@ def test_rejects_non_https_jev_endpoint(monkeypatch, endpoint):
         Settings.from_env()
 
 
+def test_jev_fallback_model_defaults_to_none_when_unset(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.delenv("JEV_FALLBACK_MODEL", raising=False)
+
+    assert Settings.from_env().jev_fallback_model is None
+
+
+def test_jev_fallback_model_parses_from_env(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_FALLBACK_MODEL", "jev-1.13")
+
+    assert Settings.from_env().jev_fallback_model == "jev-1.13"
+
+
+def test_jev_fallback_model_treats_blank_as_unset(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_FALLBACK_MODEL", "   ")
+
+    assert Settings.from_env().jev_fallback_model is None
+
+
+def test_jev_min_interval_defaults_to_five_seconds(monkeypatch):
+    _set_required_settings(monkeypatch)
+
+    assert Settings.from_env().jev_min_interval_seconds == 5.0
+
+
+def test_jev_min_interval_parses_from_env(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_MIN_INTERVAL_SECONDS", "2.5")
+
+    assert Settings.from_env().jev_min_interval_seconds == 2.5
+
+
+def test_jev_min_interval_allows_zero_to_disable_pacing(monkeypatch):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_MIN_INTERVAL_SECONDS", "0")
+
+    assert Settings.from_env().jev_min_interval_seconds == 0.0
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf"])
+def test_rejects_invalid_jev_min_interval(monkeypatch, value):
+    _set_required_settings(monkeypatch)
+    monkeypatch.setenv("JEV_MIN_INTERVAL_SECONDS", value)
+
+    with pytest.raises(ValueError, match="JEV_MIN_INTERVAL_SECONDS"):
+        Settings.from_env()
+
+
 def test_daniel_user_id_defaults_to_none_when_unset(monkeypatch):
     _set_required_settings(monkeypatch)
     monkeypatch.delenv("DANIEL", raising=False)

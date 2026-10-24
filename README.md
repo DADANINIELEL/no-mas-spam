@@ -74,6 +74,8 @@ deployment through Dokploy's GitHub integration/webhook.
 | `OPENCODE_API_KEY` | Yes | OpenCode Zen API key. |
 | `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (must use HTTPS). |
 | `JEV_MODEL` | No | `jev-1.13`. |
+| `JEV_FALLBACK_MODEL` | No | Unset. Model used when `JEV_MODEL` fails transiently. |
+| `JEV_MIN_INTERVAL_SECONDS` | No | `5`; minimum seconds between Jev requests. `0` disables the pacing. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
 | `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. |
 | `SPAM_THRESHOLD` | No | `0.90`; default ban threshold for `no_spam` and `otro`. |
@@ -82,6 +84,19 @@ deployment through Dokploy's GitHub integration/webhook.
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
 | `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
+
+OpenCode Zen applies a request rate limit per API key and answers with HTTP
+429 once it is exceeded. The bot handles that in two ways. It paces its own
+requests: `JEV_MIN_INTERVAL_SECONDS` sets the minimum delay between the start
+of two Jev requests, so a burst of messages from different users is queued
+instead of sent at once. When a request still fails with a rate limit, a
+server error, or a network error, the client continues with the model named in
+`JEV_FALLBACK_MODEL` when it is set and different from `JEV_MODEL`; a
+`Retry-After` header, when the endpoint sends one, replaces the retry delay.
+An invalid response is never retried with another model, and a non-transient
+status such as 401 is never retried at all. The recommended cheap setup is
+`JEV_MODEL=jev-1.13-free` together with `JEV_FALLBACK_MODEL=jev-1.13`, so a
+rate-limited free model does not let a spam message through unmoderated.
 
 Only non-empty text messages and captions from eligible human non-admin group
 members are classified. Each message is classified with two Jev questions: a
@@ -128,7 +143,9 @@ response content.
 
 At startup the bot probes Jev once with a fixed, non-user text and logs whether
 the connection and credentials work. Each Jev call also logs its HTTP status or
-connection error, so connectivity can be verified from the logs at any time.
+connection error and the model that served it, including when the fallback
+model takes over, so connectivity and rate limiting can be verified from the
+logs at any time.
 
 When a probability is strictly above the threshold and the category is not
 `anuncio_academia`, the bot deletes the message that triggered the detection

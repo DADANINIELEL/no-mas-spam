@@ -1,4 +1,5 @@
 import aiohttp
+import asyncio
 import logging
 import pytest
 from aioresponses import aioresponses
@@ -30,6 +31,8 @@ def make_settings(**overrides):
         "spam_threshold": 0.90,
         "jev_timeout_seconds": 5.0,
         "log_level": "INFO",
+        "jev_fallback_model": None,
+        "jev_min_interval_seconds": 0.0,
     }
     values.update(overrides)
     return Settings(**values)
@@ -209,6 +212,7 @@ async def test_response_payload_network_error_is_retried():
 
     class Response:
         status = 200
+        headers = {}
 
         def __init__(self, result=None, error=None):
             self.result = result
@@ -248,6 +252,8 @@ async def test_response_payload_network_error_is_retried():
 @pytest.mark.asyncio
 async def test_transient_http_response_context_exits_before_retry_sleep():
     class Response:
+        headers = {}
+
         def __init__(self, status, result=None):
             self.status = status
             self.result = result
@@ -431,3 +437,314 @@ async def test_classify_rejects_invalid_category_without_retry(body):
                 await client.classify(MESSAGE)
 
             assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+def models_used(mocked, endpoint):
+    return [
+        request.kwargs["json"]["model"] for request in requests_for(mocked, endpoint)
+    ]
+
+
+def fallback_settings(**overrides):
+    return make_settings(
+        jev_model="free-model",
+        jev_fallback_model="paid-model",
+        **overrides,
+    )
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_primary_falls_back_to_fallback_model():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429)
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(
+                session, fallback_settings(), sleep_func=record_sleep
+            )
+
+            result = await client.classify(MESSAGE)
+
+            assert result == Classification(0.97, "spam_estafa")
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+            assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_rate_limited_fallback_model_gives_up_after_bounded_attempts():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429, repeat=True)
+            client = JevClient(
+                session, fallback_settings(), sleep_func=record_sleep
+            )
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert models_used(mocked, ENDPOINT) == [
+                "free-model",
+                "paid-model",
+                "paid-model",
+            ]
+            assert delays == [0.5, 1.0]
+
+
+@pytest.mark.asyncio
+async def test_server_error_on_primary_falls_back_to_fallback_model():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=503)
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_wait)
+
+            result = await client.classify(MESSAGE)
+
+            assert result == Classification(0.97, "spam_estafa")
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+
+@pytest.mark.asyncio
+async def test_network_error_on_primary_falls_back_to_fallback_model():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(
+                ENDPOINT, exception=aiohttp.ClientConnectionError("connection lost")
+            )
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_wait)
+
+            result = await client.classify(MESSAGE)
+
+            assert result == Classification(0.97, "spam_estafa")
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+
+@pytest.mark.asyncio
+async def test_invalid_response_does_not_fall_back_to_fallback_model():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload={"answers": {}})
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+@pytest.mark.asyncio
+async def test_unauthorized_primary_does_not_fall_back_to_fallback_model():
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=401, body=f"{MESSAGE} {API_KEY}")
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+@pytest.mark.asyncio
+async def test_fallback_model_equal_to_primary_is_never_used():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429, repeat=True)
+            client = JevClient(
+                session,
+                make_settings(jev_model="same-model", jev_fallback_model="same-model"),
+                sleep_func=record_sleep,
+            )
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert models_used(mocked, ENDPOINT) == ["same-model", "same-model"]
+            assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_retry_after_header_replaces_the_backoff_delay():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429, headers={"Retry-After": "7"})
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(
+                session, fallback_settings(), sleep_func=record_sleep
+            )
+
+            result = await client.classify(MESSAGE)
+
+            assert result == Classification(0.97, "spam_estafa")
+            assert delays == [7.0]
+
+
+@pytest.mark.asyncio
+async def test_retry_after_header_is_capped():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429, headers={"Retry-After": "999"})
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(
+                session, fallback_settings(), sleep_func=record_sleep
+            )
+
+            await client.classify(MESSAGE)
+
+            assert delays == [30.0]
+
+
+@pytest.mark.asyncio
+async def test_malformed_retry_after_header_keeps_the_backoff_delay():
+    delays = []
+
+    async def record_sleep(seconds):
+        delays.append(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429, headers={"Retry-After": "later"})
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(
+                session, fallback_settings(), sleep_func=record_sleep
+            )
+
+            await client.classify(MESSAGE)
+
+            assert delays == [0.5]
+
+
+@pytest.mark.asyncio
+async def test_fallback_model_is_logged_without_leaking_content(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=429)
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_wait)
+
+            with caplog.at_level(logging.INFO):
+                await client.classify(MESSAGE)
+
+    joined = _logged(caplog)
+    assert "Jev fallback" in joined
+    assert "paid-model" in joined
+    assert "free-model" in joined
+    assert MESSAGE not in joined
+    assert API_KEY not in joined
+
+
+class FakeClock:
+    """Monotonic clock that only moves forward when the fake sleep runs."""
+
+    def __init__(self, start=1000.0):
+        self.now = start
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+@pytest.mark.asyncio
+async def test_pacing_spaces_consecutive_requests():
+    clock = FakeClock()
+    delays = []
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        clock.advance(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response(), repeat=True)
+            client = JevClient(
+                session,
+                make_settings(jev_min_interval_seconds=5.0),
+                sleep_func=fake_sleep,
+                clock=clock,
+            )
+
+            await client.classify(MESSAGE)
+            await client.classify(MESSAGE)
+
+    assert delays == [5.0]
+
+
+@pytest.mark.asyncio
+async def test_pacing_disabled_adds_no_delay():
+    clock = FakeClock()
+    delays = []
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        clock.advance(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response(), repeat=True)
+            client = JevClient(
+                session,
+                make_settings(jev_min_interval_seconds=0.0),
+                sleep_func=fake_sleep,
+                clock=clock,
+            )
+
+            await client.classify(MESSAGE)
+            await client.classify(MESSAGE)
+
+    assert delays == []
+
+
+@pytest.mark.asyncio
+async def test_concurrent_classifications_wait_for_the_pacing_interval():
+    clock = FakeClock()
+    delays = []
+
+    async def fake_sleep(seconds):
+        delays.append(seconds)
+        clock.advance(seconds)
+
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response(), repeat=True)
+            client = JevClient(
+                session,
+                make_settings(jev_min_interval_seconds=5.0),
+                sleep_func=fake_sleep,
+                clock=clock,
+            )
+
+            await asyncio.gather(
+                client.classify(MESSAGE), client.classify(MESSAGE)
+            )
+
+    assert delays == [5.0]

@@ -22,6 +22,8 @@ class Settings:
     spam_threshold_estafa: float = 0.50
     spam_threshold_publicidad: float = 0.70
     daniel_user_id: int | None = None
+    jev_fallback_model: str | None = None
+    jev_min_interval_seconds: float = 5.0
 
     def threshold_for(self, category: str) -> float:
         """Return the ban threshold that applies to a category."""
@@ -68,6 +70,10 @@ class Settings:
         if not math.isfinite(jev_timeout_seconds) or jev_timeout_seconds <= 0:
             raise ValueError("JEV_TIMEOUT_SECONDS must be positive")
 
+        jev_min_interval_seconds = _float("JEV_MIN_INTERVAL_SECONDS", 5.0)
+        if not math.isfinite(jev_min_interval_seconds) or jev_min_interval_seconds < 0:
+            raise ValueError("JEV_MIN_INTERVAL_SECONDS must not be negative")
+
         return cls(
             bot_token=bot_token,
             opencode_api_key=opencode_api_key,
@@ -81,6 +87,8 @@ class Settings:
             jev_timeout_seconds=jev_timeout_seconds,
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             daniel_user_id=_optional_int("DANIEL"),
+            jev_fallback_model=_optional_text("JEV_FALLBACK_MODEL"),
+            jev_min_interval_seconds=jev_min_interval_seconds,
         )
 
 
@@ -126,3 +134,10 @@ def _optional_int(name: str) -> int | None:
         return int(value)
     except ValueError:
         raise ValueError(f"{name} must be an integer") from None
+
+
+def _optional_text(name: str) -> str | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return None
+    return value.strip()
