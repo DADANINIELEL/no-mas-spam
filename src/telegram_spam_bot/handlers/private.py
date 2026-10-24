@@ -6,6 +6,7 @@ from typing import Protocol
 from aiogram import F, Router
 from aiogram.types import Message
 
+from telegram_spam_bot.handlers.check import is_check_command
 from telegram_spam_bot.services.inspector import InspectionResult
 
 
@@ -35,6 +36,9 @@ def register_private_inspection_handlers(
 
         content = message.text or message.caption
         if not isinstance(content, str) or not content.strip():
+            return
+        # Bot commands are not user content to classify.
+        if is_check_command(message.text):
             return
 
         try:

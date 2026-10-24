@@ -223,6 +223,34 @@ async def test_four_non_spam_messages_enforce_composed_successful_analysis_limit
 
 
 @pytest.mark.asyncio
+async def test_already_flagged_user_keeps_the_category_stored_with_the_detection(
+    database,
+):
+    user_id = 78
+    jev = FakeJev([Classification(probability=0.97, category="spam_estafa")])
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    await groups.set_membership(-1001, None, "supergroup", "member", True)
+
+    detected = await processor.process(
+        -1001, "supergroup", None, user_id, "first spam body"
+    )
+
+    assert detected.status == "spam_detected"
+    assert detected.category == "spam_estafa"
+
+    again = await processor.process(
+        -1001, "supergroup", None, user_id, "second spam body"
+    )
+
+    assert again.status == "spam_detected"
+    assert again.category == "spam_estafa"
+    assert again.probability == 0.97
+    assert again.classified is False
+    assert jev.calls == ["first spam body"]
+
+
+@pytest.mark.asyncio
 async def test_jev_timeout_fails_open_then_composed_moderation_records_group_failures(
     database, caplog
 ):

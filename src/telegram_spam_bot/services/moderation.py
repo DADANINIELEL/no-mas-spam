@@ -91,6 +91,10 @@ class ModerationService:
             if attempt.user_id == user_id and attempt.chat_id in active_chat_ids:
                 await self._process_attempt(attempt, display)
 
+    async def spam_category_for(self, user_id: int) -> str | None:
+        """Return the spam category stored with the user's detection."""
+        return await self._attempts.spam_category_for(user_id)
+
     async def resume_pending(self) -> None:
         """Resume pending ban and notice work, ignoring inactive groups."""
         active_chat_ids = {

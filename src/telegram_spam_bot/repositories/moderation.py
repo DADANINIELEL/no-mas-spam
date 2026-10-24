@@ -142,6 +142,21 @@ class ModerationRepository:
             raise ValueError("unsupported notice status")
         await self._set_status("notice_status", status, user_id, chat_id, error)
 
+    async def spam_category_for(self, user_id: int) -> str | None:
+        """Return the spam category stored with the user's detection."""
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                """
+                SELECT spam_category FROM moderation_attempts
+                WHERE user_id = ? AND spam_category IS NOT NULL
+                ORDER BY updated_at DESC, chat_id ASC
+                LIMIT 1
+                """,
+                (user_id,),
+            )
+            row = await cursor.fetchone()
+        return row["spam_category"] if row is not None else None
+
     async def list_pending(self) -> list[ModerationAttempt]:
         async with database_lock(self._database):
             cursor = await self._database.execute(

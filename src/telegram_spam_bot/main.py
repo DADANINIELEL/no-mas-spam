@@ -9,6 +9,7 @@ from aiogram import Bot, Dispatcher, Router
 
 from telegram_spam_bot.config import Settings
 from telegram_spam_bot.db import open_database
+from telegram_spam_bot.handlers.check import register_check_handlers
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
 from telegram_spam_bot.handlers.private import register_private_inspection_handlers
@@ -69,6 +70,11 @@ async def main() -> None:
 
         router = Router()
         register_membership_handlers(router, groups)
+        # The /check command must be registered before the message handler:
+        # aiogram stops the propagation on the first handler that matches.
+        register_check_handlers(
+            router, bot, processor, settings, settings.daniel_user_id
+        )
         register_message_handlers(router, bot, processor)
         register_private_inspection_handlers(
             router, inspector, settings.daniel_user_id

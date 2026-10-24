@@ -8,6 +8,8 @@ import pytest
 from aiogram import Router
 from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 
+from telegram_spam_bot.config import Settings
+from telegram_spam_bot.handlers.check import register_check_handlers
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
 from telegram_spam_bot.handlers.private import register_private_inspection_handlers
@@ -426,6 +428,10 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     monkeypatch.setattr(
         app, "register_private_inspection_handlers", private_registration, raising=False
     )
+    check_registration = Mock()
+    monkeypatch.setattr(
+        app, "register_check_handlers", check_registration, raising=False
+    )
 
     await app.main()
 
@@ -438,6 +444,8 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
     database.close.assert_awaited_once()
     private_registration.assert_called_once()
     assert private_registration.call_args.args[2] == 42
+    check_registration.assert_called_once()
+    assert check_registration.call_args.args[4] == 42
     classifier.check_connection.assert_awaited_once()
 
 
@@ -681,3 +689,440 @@ async def test_private_reply_shows_effective_category_threshold():
     message.answer.assert_awaited_once_with(
         "Spam: sí\nCategoría: spam_estafa\nProbabilidad: 0.6800\nUmbral: 0.50"
     )
+
+
+def _check_command(
+    *,
+    chat_id=-1001,
+    chat_type="group",
+    user_id=42,
+    text="/check",
+    reply_to=None,
+):
+    """Build the /check command message as Telegram would deliver it."""
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=chat_id, type=chat_type, title="Example"),
+        from_user=SimpleNamespace(
+            id=user_id,
+            is_bot=False,
+            username=None,
+            first_name="Admin",
+            last_name=None,
+        ),
+        message_id=900,
+        text=text,
+        caption=None,
+        reply_to_message=reply_to,
+        answer=AsyncMock(),
+    )
+
+
+def _reviewed_message(
+    *,
+    text="mensaje sospechoso",
+    caption=None,
+    user_id=77,
+    message_id=555,
+    is_bot=False,
+):
+    """Build the group message that an administrator asks to review."""
+    return SimpleNamespace(
+        chat=SimpleNamespace(id=-1001, type="group"),
+        from_user=SimpleNamespace(
+            id=user_id,
+            is_bot=is_bot,
+            username="spammer",
+            first_name="Spam",
+            last_name=None,
+        ),
+        message_id=message_id,
+        text=text,
+        caption=caption,
+    )
+
+
+def _check_settings(**overrides):
+    values = {
+        "bot_token": "",
+        "opencode_api_key": "",
+        "jev_endpoint": "https://example.invalid",
+        "jev_model": "test-model",
+        "db_path": "unused-by-this-test",
+        "classify_first_n": 3,
+        "spam_threshold": 0.90,
+        "jev_timeout_seconds": 1,
+        "log_level": "CRITICAL",
+    }
+    values.update(overrides)
+    return Settings(**values)
+
+
+def _register_check(bot, processor, *, allowed_user_id=42, settings=None):
+    router = Router()
+    register_check_handlers(
+        router,
+        bot,
+        processor,
+        settings if settings is not None else _check_settings(),
+        allowed_user_id,
+    )
+    return router
+
+
+def _admin_bot(status="administrator"):
+    return SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status=status)),
+        delete_message=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+
+
+@pytest.mark.asyncio
+async def test_administrator_check_reviews_the_replied_message_and_reports_it():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.12, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    processor.process.assert_awaited_once_with(
+        chat_id=-1001,
+        chat_type="group",
+        title="Example",
+        user_id=77,
+        text="hola",
+        display=UserDisplay(username="spammer", first_name="Spam", last_name=None),
+    )
+    command.answer.assert_awaited_once_with(
+        "Spam: no\nCategoría: no_spam\nProbabilidad: 0.1200\nUmbral: 0.90"
+    )
+
+
+@pytest.mark.asyncio
+async def test_group_owner_check_is_allowed():
+    bot = _admin_bot("creator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    processor.process.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_daniel_check_is_allowed_without_admin_membership():
+    bot = _admin_bot("member")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor, allowed_user_id=42)
+    command = _check_command(user_id=42, reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    processor.process.assert_awaited_once()
+    bot.get_chat_member.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_ordinary_member_cannot_run_the_check_command():
+    bot = _admin_bot("member")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor, allowed_user_id=42)
+    command = _check_command(user_id=7, reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    processor.process.assert_not_awaited()
+    command.answer.assert_awaited_once()
+    assert "permiso" in command.answer.await_args.args[0].lower()
+
+
+@pytest.mark.asyncio
+async def test_check_without_a_replied_message_explains_the_usage():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=None)
+
+    await router.message.trigger(command)
+
+    processor.process.assert_not_awaited()
+    command.answer.assert_awaited_once()
+    assert "/check" in command.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_check_of_a_message_without_text_is_rejected():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(
+        reply_to=_reviewed_message(text=None, caption=None)
+    )
+
+    await router.message.trigger(command)
+
+    processor.process.assert_not_awaited()
+    command.answer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_check_of_a_bot_message_is_rejected():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(is_bot=True))
+
+    await router.message.trigger(command)
+
+    processor.process.assert_not_awaited()
+    command.answer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_check_reports_the_analysis_limit_instead_of_classifying():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("ignored_limit"))
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    command.answer.assert_awaited_once()
+    reply = command.answer.await_args.args[0]
+    assert "varios mensajes" in reply
+    assert "no se comprueba" in reply
+
+
+@pytest.mark.asyncio
+async def test_check_reports_a_technical_failure_without_leaking_details():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("jevs_error"))
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    command.answer.assert_awaited_once()
+    reply = command.answer.await_args.args[0]
+    assert "error" in reply.lower()
+    assert "payload-secret" not in reply
+
+
+@pytest.mark.asyncio
+async def test_check_reports_an_exempt_advertisement():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("exempt_ad", 0.95, True, "anuncio_academia")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(text="curso de python"))
+
+    await router.message.trigger(command)
+
+    command.answer.assert_awaited_once_with(
+        "Spam: no (exento: anuncio_academia)\n"
+        "Categoría: anuncio_academia\n"
+        "Probabilidad: 0.9500\n"
+        "Umbral: 0.90"
+    )
+    bot.delete_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_check_deletes_the_replied_message_when_spam_is_detected():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("spam_detected", 0.97, True, "spam_estafa")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(message_id=555))
+
+    await router.message.trigger(command)
+
+    bot.delete_message.assert_awaited_once_with(chat_id=-1001, message_id=555)
+    command.answer.assert_awaited_once_with(
+        "Spam: sí\n"
+        "Categoría: spam_estafa\n"
+        "Probabilidad: 0.9700\n"
+        "Umbral: 0.50\n"
+        "Mensaje borrado y veto aplicado en los grupos activos."
+    )
+
+
+@pytest.mark.asyncio
+async def test_check_warns_the_group_when_the_deletion_right_is_missing():
+    bot = _admin_bot("administrator")
+    bot.delete_message = AsyncMock(
+        side_effect=TelegramForbiddenError(None, "not enough rights")
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("spam_detected", 0.97, True, "spam_estafa")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(message_id=555))
+
+    await router.message.trigger(command)
+
+    bot.send_message.assert_awaited_once()
+    warning = bot.send_message.await_args.kwargs
+    assert warning["chat_id"] == -1001
+    assert "Borrar mensajes" in warning["text"]
+    assert "no se pudo borrar el mensaje" in command.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_check_reports_a_user_already_flagged_as_spam():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("spam_detected", 0.95, False, "spam_estafa")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(reply_to=_reviewed_message(message_id=555))
+
+    await router.message.trigger(command)
+
+    command.answer.assert_awaited_once_with(
+        "Spam: sí\n"
+        "Categoría: spam_estafa\n"
+        "Probabilidad: 0.9500\n"
+        "Umbral: 0.50\n"
+        "El usuario ya estaba marcado como spam. Mensaje borrado."
+    )
+
+
+@pytest.mark.asyncio
+async def test_check_command_mentions_the_bot_are_recognized():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    router = _register_check(bot, processor)
+    command = _check_command(
+        text="/check@mi_bot", reply_to=_reviewed_message(text="hola")
+    )
+
+    await router.message.trigger(command)
+
+    processor.process.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_check_command_is_ignored_outside_groups():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(process=AsyncMock())
+    router = _register_check(bot, processor)
+    command = _check_command(
+        chat_type="private", reply_to=_reviewed_message(text="hola")
+    )
+
+    await router.message.trigger(command)
+
+    processor.process.assert_not_awaited()
+    command.answer.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_check_command_is_handled_before_the_automatic_message_pipeline():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(),
+        send_message=AsyncMock(),
+    )
+    check_processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("not_spam", 0.05, True, "no_spam")
+        )
+    )
+    message_processor = SimpleNamespace(process=AsyncMock())
+    router = Router()
+    register_check_handlers(router, bot, check_processor, _check_settings(), 7)
+    register_message_handlers(router, bot, message_processor)
+    command = _check_command(user_id=7, reply_to=_reviewed_message(text="hola"))
+
+    await router.message.trigger(command)
+
+    check_processor.process.assert_awaited_once()
+    message_processor.process.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_check_command_text_is_not_classified_by_the_automatic_pipeline():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(process=AsyncMock())
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.trigger(_message(text="/check"))
+
+    processor.process.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_slash_text_that_is_not_a_command_is_still_classified():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(process=AsyncMock())
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.trigger(_message(text="/hola"))
+
+    processor.process.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_private_command_message_is_not_inspected():
+    inspector = SimpleNamespace(inspect=AsyncMock())
+    callback = _register_private(inspector, allowed_user_id=42)
+    message = _private_message(text="/check")
+
+    await callback(message)
+
+    inspector.inspect.assert_not_awaited()

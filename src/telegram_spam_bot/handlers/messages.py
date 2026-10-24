@@ -1,21 +1,12 @@
 """Handlers for new group and supergroup messages."""
 
-import logging
-
 from aiogram import Bot, F, Router
 from aiogram.types import Message
 
+from telegram_spam_bot.handlers.check import is_check_command
+from telegram_spam_bot.handlers.deletion import delete_spam_message
 from telegram_spam_bot.services.message_processor import MessageProcessor
-from telegram_spam_bot.services.moderation import UserDisplay, is_permission_error
-
-
-logger = logging.getLogger(__name__)
-
-_DELETE_PERMISSION_WARNING = (
-    "⚠️ No se pudo borrar un mensaje de spam detectado porque el bot no tiene "
-    "el derecho «Borrar mensajes». Otórguelo en los ajustes de administradores "
-    "de este grupo para que el bot pueda borrar estos mensajes automáticamente."
-)
+from telegram_spam_bot.services.moderation import UserDisplay
 
 
 _SERVICE_MESSAGE_FIELDS = (
@@ -97,6 +88,9 @@ def register_message_handlers(
             return
         if not isinstance(content, str) or not content.strip():
             return
+        # Bot commands are not user content to classify.
+        if is_check_command(message.text):
+            return
 
         try:
             membership = await bot.get_chat_member(
@@ -124,28 +118,6 @@ def register_message_handlers(
         # revoke_messages does not remove the spam for other members, so the
         # triggering message must be deleted explicitly.
         if result.status == "spam_detected":
-            try:
-                await bot.delete_message(
-                    chat_id=chat.id, message_id=message.message_id
-                )
-            except Exception as error:
-                # Never log message content; only the error category.
-                logger.warning(
-                    "spam message deletion failed chat_id=%s message_id=%s (%s)",
-                    chat.id,
-                    message.message_id,
-                    type(error).__name__,
-                )
-                if is_permission_error(error):
-                    try:
-                        await bot.send_message(
-                            chat_id=chat.id, text=_DELETE_PERMISSION_WARNING
-                        )
-                    except Exception as warning_error:
-                        logger.warning(
-                            "deletion permission warning failed chat_id=%s (%s)",
-                            chat.id,
-                            type(warning_error).__name__,
-                        )
+            await delete_spam_message(bot, chat.id, message.message_id)
 
     router.message.register(on_message, F.chat.type.in_({"group", "supergroup"}))

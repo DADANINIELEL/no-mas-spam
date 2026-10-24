@@ -28,9 +28,10 @@ class FakeClassifier:
 
 
 class FakeModeration:
-    def __init__(self, users=None):
+    def __init__(self, users=None, spam_category=None):
         self.calls = []
         self.users = users
+        self.spam_category = spam_category
 
     async def ban_everywhere(
         self, user_id, spam_probability, *, category=None, display=None
@@ -38,6 +39,9 @@ class FakeModeration:
         self.calls.append((user_id, spam_probability, category, display))
         if self.users is not None:
             await self.users.mark_spam_detected(user_id, spam_probability)
+
+    async def spam_category_for(self, user_id):
+        return self.spam_category
 
 
 def settings(*, first_n=3, threshold=0.90, estafa=0.50, publicidad=0.70):
@@ -279,6 +283,24 @@ async def test_already_flagged_user_is_not_classified_by_this_invocation(databas
     assert result.probability == 0.97
     assert result.classified is False
     assert classifier.calls == []
+
+
+@pytest.mark.asyncio
+async def test_already_flagged_user_keeps_the_stored_spam_category(database):
+    users = UserRepository(database)
+    await users.mark_spam_detected(99, 0.97)
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        FakeClassifier([]),
+        FakeModeration(spam_category="spam_estafa"),
+        settings(),
+    )
+
+    result = await processor.process(-1001, "group", None, 99, "later message")
+
+    assert result.status == "spam_detected"
+    assert result.category == "spam_estafa"
 
 
 @pytest.mark.asyncio

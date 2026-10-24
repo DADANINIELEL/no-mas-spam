@@ -192,6 +192,16 @@ async def test_seeded_attempts_expose_null_category(database, groups):
 
 
 @pytest.mark.asyncio
+async def test_spam_category_for_returns_the_stored_category(database, groups):
+    moderation = ModerationRepository(database)
+
+    await moderation.record_spam_detection(42, 0.97, "spam_estafa", groups)
+
+    assert await moderation.spam_category_for(42) == "spam_estafa"
+    assert await moderation.spam_category_for(99) is None
+
+
+@pytest.mark.asyncio
 async def test_pending_attempt_filter_keeps_notice_work_after_permanent_ban_failure(
     database, groups
 ):

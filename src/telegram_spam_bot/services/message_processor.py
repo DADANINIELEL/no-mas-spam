@@ -54,6 +54,8 @@ class Moderation(Protocol):
         display: UserDisplay | None = None,
     ) -> None: ...
 
+    async def spam_category_for(self, user_id: int) -> str | None: ...
+
 
 @dataclass
 class _LockEntry:
@@ -147,7 +149,10 @@ class MessageProcessor:
     ) -> ProcessResult:
         existing = await self._users.get(user_id)
         if existing is not None and existing.spam_detected_at is not None:
-            return ProcessResult("spam_detected", existing.spam_probability)
+            category = await self._moderation.spam_category_for(user_id)
+            return ProcessResult(
+                "spam_detected", existing.spam_probability, False, category
+            )
 
         await self._groups.upsert_observed(chat_id, title, chat_type)
         counters = await self._users.record_eligible_message(user_id)

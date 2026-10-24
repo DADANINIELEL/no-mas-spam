@@ -83,7 +83,7 @@ deployment through Dokploy's GitHub integration/webhook.
 | `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; ban threshold applied to `spam_publicidad`. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
-| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results. |
+| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results and to run `/check` in any group. |
 
 OpenCode Zen applies a request rate limit per API key and answers with HTTP
 429 once it is exceeded. The bot handles that in two ways. It paces its own
@@ -122,6 +122,38 @@ threshold and the category is not `anuncio_academia`. That private path is
 read-only: it does not change counters, persist anything about the message, or
 attempt bans. Other private chats are ignored, and the feature is inactive when
 `DANIEL` is unset or empty.
+
+## The `/check` command
+
+Group administrators, the group owner, and the user ID in `DANIEL` can review
+one specific message on demand by replying to it with `/check` inside a group
+or supergroup. The command has no effect outside a group.
+
+The reviewed message goes through the same pipeline as any other new group
+message, so the outcome is the one the bot would have reached on its own:
+
+- The user's global `CLASSIFY_FIRST_N` budget is respected. When the user
+  already has that many successful analyses, the reply says that the user
+  already has several messages and the message is not classified.
+- The threshold that applies to the Jev category of the message decides whether
+  it is spam, and `anuncio_academia` messages stay exempt.
+- A spam message is deleted from that group and the user is banned in every
+  active group where the bot is present, with the same per-group notice as the
+  automatic path.
+
+The reply reports the `Spam` verdict, the category, the Jev probability, and
+the threshold that was applied:
+
+```
+Spam: sí
+Categoría: spam_estafa
+Probabilidad: 0.9700
+Umbral: 0.50
+Mensaje borrado y veto aplicado en los grupos activos.
+```
+
+Text that is not `/check` is still classified as usual, and the message that
+carries the command is never classified as user content.
 
 ## Privacy and moderation behavior
 
