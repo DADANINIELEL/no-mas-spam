@@ -179,6 +179,12 @@ connection error and the model that served it, including when the fallback
 model takes over, so connectivity and rate limiting can be verified from the
 logs at any time.
 
+Telegram polling is resilient to transient network failures. aiogram already
+retries its own `getUpdates` loop, but the first `getMe` call made when polling
+starts lets a connection error escape. Instead of letting the process die, the
+bot retries polling with a backoff that doubles from 1 second up to 30 and
+resets after a session that ran for at least 30 seconds.
+
 When a probability is strictly above the threshold and the category is not
 `anuncio_academia`, the bot deletes the message that triggered the detection
 and attempts
