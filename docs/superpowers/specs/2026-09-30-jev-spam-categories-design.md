@@ -38,7 +38,7 @@ Se envían dos preguntas en un único POST a `/v1/systemone`:
 
 ```jsonc
 {
-  "model": "jev-1.13",
+  "model": "jev-1.14",
   "state": "<texto o caption>",
   "questions": {
     "is_spam": {

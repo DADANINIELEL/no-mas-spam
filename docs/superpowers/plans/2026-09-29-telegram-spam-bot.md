@@ -16,7 +16,7 @@
 - Persistence: SQLite in a persistent directory.
 - Initial operation: one bot process using long polling.
 - OpenCode Zen Jev endpoint default: `https://opencode.ai/zen/v1/systemone`; configurable with `JEV_ENDPOINT`.
-- Jev model default: `jev-1.13`; configurable with `JEV_MODEL`.
+- Jev model default: `jev-1.14`; configurable with `JEV_MODEL`.
 - Default number of successful analyses per user: `3`, configurable with `CLASSIFY_FIRST_N`.
 - Default spam cutoff: strictly greater than `0.90`, configurable with `SPAM_THRESHOLD`.
 - Count only new non-empty text/caption messages from non-bot, non-admin users in groups/supergroups; the user counter is shared across groups.
@@ -89,7 +89,7 @@ def test_defaults_and_required_secrets(monkeypatch, tmp_path):
     settings = Settings.from_env()
 
     assert settings.jev_endpoint == "https://opencode.ai/zen/v1/systemone"
-    assert settings.jev_model == "jev-1.13"
+    assert settings.jev_model == "jev-1.14"
     assert settings.classify_first_n == 3
     assert settings.spam_threshold == 0.90
 
@@ -197,7 +197,7 @@ If Git is initialized with owner approval, commit as `feat: add sqlite repositor
 Test the POST target from `JEV_ENDPOINT`, Bearer header, JSON `model`, `state`, and `questions.is_spam.type == "noul"`. Mock a documented response such as:
 
 ```json
-{"model":"jev-1.13","answers":{"is_spam":{"type":"noul","noul":0.97}},"usage":{"input_tokens":10,"output_tokens":1}}
+{"model":"jev-1.14","answers":{"is_spam":{"type":"noul","noul":0.97}},"usage":{"input_tokens":10,"output_tokens":1}}
 ```
 
 Assert that `classify("texto") == 0.97`. Add parameterized invalid responses for missing answer, missing `noul`, booleans, strings, NaN/infinity, values below zero or above one, non-JSON body, and HTTP 401. Test that network errors, HTTP 429, and HTTP 5xx get one bounded retry, while malformed JSON/schema and non-retryable 4xx do not retry.

@@ -78,7 +78,7 @@ class Settings:
             bot_token=bot_token,
             opencode_api_key=opencode_api_key,
             jev_endpoint=jev_endpoint,
-            jev_model=os.getenv("JEV_MODEL", "jev-1.13"),
+            jev_model=os.getenv("JEV_MODEL", "jev-1.14"),
             db_path=os.getenv("DB_PATH", "./data/bot.sqlite3"),
             classify_first_n=classify_first_n,
             spam_threshold=spam_threshold,

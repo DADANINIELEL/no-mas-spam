@@ -73,7 +73,7 @@ deployment through Dokploy's GitHub integration/webhook.
 | `BOT_TOKEN` | Yes | Telegram bot token from BotFather. |
 | `OPENCODE_API_KEY` | Yes | OpenCode Zen API key. |
 | `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (must use HTTPS). |
-| `JEV_MODEL` | No | `jev-1.13`. |
+| `JEV_MODEL` | No | `jev-1.14`. |
 | `JEV_FALLBACK_MODEL` | No | Unset. Model used when `JEV_MODEL` fails transiently. |
 | `JEV_MIN_INTERVAL_SECONDS` | No | `5`; minimum seconds between Jev requests. `0` disables the pacing. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
@@ -95,7 +95,7 @@ server error, or a network error, the client continues with the model named in
 `Retry-After` header, when the endpoint sends one, replaces the retry delay.
 An invalid response is never retried with another model, and a non-transient
 status such as 401 is never retried at all. The recommended cheap setup is
-`JEV_MODEL=jev-1.13-free` together with `JEV_FALLBACK_MODEL=jev-1.13`, so a
+`JEV_MODEL=jev-1.13-free` together with `JEV_FALLBACK_MODEL=jev-1.14`, so a
 rate-limited free model does not let a spam message through unmoderated.
 
 Only non-empty text messages and captions from eligible human non-admin group

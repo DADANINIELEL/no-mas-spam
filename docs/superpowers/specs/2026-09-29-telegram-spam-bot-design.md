@@ -86,7 +86,7 @@ Las escrituras que actualizan contadores deben ser transaccionales. El lock por 
 ## Integración con Jev
 
 - **Endpoint por defecto:** `https://opencode.ai/zen/v1/systemone`
-- **Modelo por defecto:** `jev-1.13`
+- **Modelo por defecto:** `jev-1.14`
 - **Autenticación:** `Authorization: Bearer $OPENCODE_API_KEY`
 - **Solicitud:** `model`, `state` (texto/caption) y pregunta `noul` con instrucciones de clasificación.
 - **Decisión:** usar la probabilidad numérica de la respuesta `noul`; no pedir texto explicativo ni analizar texto libre.
@@ -106,7 +106,7 @@ Variables de entorno propuestas:
 | `BOT_TOKEN` | Obligatoria; token de Telegram |
 | `OPENCODE_API_KEY` | Obligatoria; clave de OpenCode Zen |
 | `JEV_ENDPOINT` | `https://opencode.ai/zen/v1/systemone` |
-| `JEV_MODEL` | `jev-1.13` |
+| `JEV_MODEL` | `jev-1.14` |
 | `DB_PATH` | Ruta a SQLite dentro del directorio persistente |
 | `CLASSIFY_FIRST_N` | `3` |
 | `SPAM_THRESHOLD` | `0.90`; comparación estricta `>` |

@@ -22,7 +22,7 @@ def test_defaults_and_required_secrets(monkeypatch, tmp_path):
     assert settings.bot_token == "123:test"
     assert settings.opencode_api_key == "zen-test"
     assert settings.jev_endpoint == "https://opencode.ai/zen/v1/systemone"
-    assert settings.jev_model == "jev-1.13"
+    assert settings.jev_model == "jev-1.14"
     assert settings.db_path == str(tmp_path / "state" / "bot.sqlite3")
     assert settings.classify_first_n == 3
     assert settings.spam_threshold == 0.90
@@ -113,9 +113,9 @@ def test_jev_fallback_model_defaults_to_none_when_unset(monkeypatch):
 
 def test_jev_fallback_model_parses_from_env(monkeypatch):
     _set_required_settings(monkeypatch)
-    monkeypatch.setenv("JEV_FALLBACK_MODEL", "jev-1.13")
+    monkeypatch.setenv("JEV_FALLBACK_MODEL", "jev-1.14")
 
-    assert Settings.from_env().jev_fallback_model == "jev-1.13"
+    assert Settings.from_env().jev_fallback_model == "jev-1.14"
 
 
 def test_jev_fallback_model_treats_blank_as_unset(monkeypatch):
