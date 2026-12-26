@@ -31,3 +31,38 @@ def test_publicidad_category_covers_external_member_recruitment():
     criteria = CATEGORY_CRITERIA["spam_publicidad"]
     assert "grupos o canales" in criteria
     assert "referido" in criteria
+
+
+def test_true_criteria_flag_group_migration_with_invitation_or_link():
+    """Announcing that this group moves/closes to continue elsewhere is
+    spam when paired with an invitation, link, or contact to the new
+    group, even without money promises or referral incentives."""
+    criteria = SPAM_CRITERIA["true"]
+    assert "traslada" in criteria
+    assert "muda" in criteria
+    assert "cierra" in criteria
+    assert "unirse" in criteria
+    assert "enlace" in criteria
+    assert "contacto" in criteria
+    assert "incentivo de referido" in criteria
+
+
+def test_false_criteria_exclude_migration_mention_without_invitation_or_link():
+    """Merely mentioning that the group is moving, without inviting or
+    giving a destination link/contact, stays non-spam; the plain-invite
+    exception must not override the migration-plus-link rule."""
+    criteria = SPAM_CRITERIA["false"]
+    assert "traslada" in criteria or "muda" in criteria
+    assert "sin invitar" in criteria or "sin invitación" in criteria
+    assert "enlace" in criteria
+    assert "sin anuncio de traslado" in criteria
+
+
+def test_publicidad_category_covers_group_migration_with_invitation():
+    """Group migration announcements with an invitation or link map to
+    spam_publicidad rather than otro/no_spam."""
+    criteria = CATEGORY_CRITERIA["spam_publicidad"]
+    assert "traslado" in criteria
+    assert "mudanza" in criteria
+    assert "invitación" in criteria
+    assert "enlace" in criteria

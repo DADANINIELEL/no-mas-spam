@@ -25,13 +25,22 @@ SPAM_CRITERIA = {
         "que no revela su contenido (p. ej. https://t.me/+…), si además "
         "aparece pedir que se mencione o acredite al remitente como quien lo "
         "recomendó, o presentarlo con elogios, «muchas oportunidades» o "
-        "«historias de éxito» que el mensaje no permite verificar."
+        "«historias de éxito» que el mensaje no permite verificar. También es "
+        "spam anunciar que este grupo se traslada, se muda, cambia o se cierra "
+        "para continuar en otro grupo, canal o comunidad cuando además invita "
+        "a unirse o pasarse al nuevo grupo o incluye su enlace (p. ej. t.me/…) "
+        "o contacto (@usuario), aunque no haya promesas de dinero ni incentivo "
+        "de referido (p. ej. «nos mudamos a este nuevo grupo, únete aquí "
+        "https://t.me/…» o «este grupo se cierra, seguimos en @nuevogrupo»)."
     ),
     "false": (
         "Conversación normal, preguntas o peticiones de ayuda; mención de un "
         "enlace sin promesa de dinero ni captación; compartir o recomendar un "
-        "enlace de invitación sin la combinación de señales anterior; o un "
-        "anuncio legítimo e identificable de una academia o curso."
+        "enlace de invitación sin anuncio de traslado del grupo actual y sin "
+        "las señales de referido o elogios no verificables descritas arriba; "
+        "mencionar que el grupo se traslada o se muda sin invitar a unirse al "
+        "nuevo destino ni dar su enlace o contacto; o un anuncio legítimo e "
+        "identificable de una academia o curso."
     ),
 }
 
@@ -44,7 +53,8 @@ CATEGORY_CRITERIA = {
     "spam_publicidad": (
         "Publicidad no solicitada, promociones irrelevantes, captación de "
         "miembros para grupos o canales externos (incluso con incentivo de "
-        "referido) o reclutamiento masivo"
+        "referido, o anunciando el traslado, mudanza o cierre de este grupo "
+        "con invitación, enlace o contacto al nuevo grupo) o reclutamiento masivo"
     ),
     "otro": "No encaja en ninguna de las anteriores",
 }

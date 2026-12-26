@@ -103,8 +103,14 @@ members are classified. Each message is classified with two Jev questions: a
 spam probability (`is_spam`) and a category among `no_spam`, `anuncio_academia`,
 `spam_estafa`, `spam_publicidad`, and `otro`. The `is_spam` question carries
 explicit criteria that treat guaranteed-return testimonials, trading/investment
-referrals, and unsolicited recruitment as spam, so scam patterns are scored
-higher. A ban is attempted only when `is_spam` is strictly above the threshold
+referrals, unsolicited recruitment, and group-migration announcements that
+also invite members to join (or give a link/contact for) another group or
+channel as spam, so scam and member-poaching patterns are scored higher.
+Migration announcements without an invitation, link, or contact to the new
+destination, and plain invite links without those signals, are not spam on
+their own; migration announcements with an invitation/link/contact fall under
+`spam_publicidad`. A ban is attempted only when `is_spam` is strictly above the
+threshold
 that applies to its category (`spam_estafa` 0.50, `spam_publicidad` 0.70,
 otherwise `SPAM_THRESHOLD`) **and** the category is not `anuncio_academia`, so
 legitimate academy and course advertisements (computer science, public-exam
