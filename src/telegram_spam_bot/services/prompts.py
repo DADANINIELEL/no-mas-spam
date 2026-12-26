@@ -28,10 +28,13 @@ SPAM_CRITERIA = {
         "«historias de éxito» que el mensaje no permite verificar. También es "
         "spam anunciar que este grupo se traslada, se muda, cambia o se cierra "
         "para continuar en otro grupo, canal o comunidad cuando además invita "
-        "a unirse o pasarse al nuevo grupo o incluye su enlace (p. ej. t.me/…) "
-        "o contacto (@usuario), aunque no haya promesas de dinero ni incentivo "
-        "de referido (p. ej. «nos mudamos a este nuevo grupo, únete aquí "
-        "https://t.me/…» o «este grupo se cierra, seguimos en @nuevogrupo»)."
+        "a unirse o pasarse al nuevo grupo, incluye su enlace (p. ej. t.me/…) "
+        "o contacto (@usuario), o invita a pulsar el botón de acceso (p. ej. "
+        "«pulsa el botón de abajo» para seguir en el nuevo chat, aunque el "
+        "enlace esté en el botón y no en el texto), aunque no haya promesas de "
+        "dinero ni incentivo de referido (p. ej. «nos mudamos a este nuevo "
+        "grupo, únete aquí https://t.me/…», «este grupo se cierra, seguimos en "
+        "@nuevogrupo» o «nuestro chat se muda, para seguir pulsá el botón»)."
     ),
     "false": (
         "Conversación normal, preguntas o peticiones de ayuda; mención de un "
@@ -39,8 +42,9 @@ SPAM_CRITERIA = {
         "enlace de invitación sin anuncio de traslado del grupo actual y sin "
         "las señales de referido o elogios no verificables descritas arriba; "
         "mencionar que el grupo se traslada o se muda sin invitar a unirse al "
-        "nuevo destino ni dar su enlace o contacto; o un anuncio legítimo e "
-        "identificable de una academia o curso."
+        "nuevo destino, sin dar su enlace o contacto y sin invitar a pulsar un "
+        "botón de acceso; o un anuncio legítimo e identificable de una "
+        "academia o curso."
     ),
 }
 

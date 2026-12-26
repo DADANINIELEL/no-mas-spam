@@ -119,20 +119,31 @@ that failure, and the failed call does not use one of the user's successful
 analysis slots. Once spam is detected, later messages do not trigger further
 classification for that user.
 
+For automatic group moderation and `/check`, the text sent to both filters
+combines the message body/caption with hidden hyperlink destinations (`text_link`
+entities, appended as `[Enlace: <url>]`) and inline keyboard buttons that carry
+a URL (`url` or `login_url`, appended as `[Botón: <label> -> <url>]`). Callback
+buttons without URLs are ignored, and URLs already present in the body are not
+repeated. Messages that only carry URL buttons are also reviewable.
+
 A static, AI-free keyword filter runs before the `CLASSIFY_FIRST_N` budget check
 (`BLACKLIST_TERMS` and `matches_blacklist` in
 `src/telegram_spam_bot/services/blacklist.py`). It checks **every** eligible
 group message regardless of how many analyses the user has already had, using
 case- and accent-insensitive whole-word/phrase matching (plus literal `t.me/+`)
-over terms related to positive spam detections (scam/investment lures,
-referral/opaque invites, group-migration announcements, and phishing/prize
-bait). The blacklist never bans by itself: a match only lets the message
-bypass `ignored_limit` so Jev still reviews it after the user's first N
-analyses. Such messages are deleted and moderated only when Jev confirms them
-as actionable spam under the normal per-category thresholds; clean, academy,
-or Jev-error outcomes leave them unmoderated. Non-matching messages after the
-budget are ignored as before. Matched words and message bodies are never
-logged or stored.
+and folding common Cyrillic lookalike letters into Latin (`а`→`a`, `е`→`e`,
+`с`→`c`, `р`→`p`, etc.) to resist homoglyph obfuscation. Terms cover positive
+spam detections: scam/investment lures, referral/opaque invites,
+group-migration announcements (including `se muda` and button call-to-action
+phrases like `pulsa el botón` / `botón de abajo`), and phishing/prize bait. The
+Jev spam criteria likewise treat inviting members to tap an access button on a
+migration/move/closure announcement as the invitation half of the pattern.
+The blacklist never bans by itself: a match only lets the message bypass
+`ignored_limit` so Jev still reviews it after the user's first N analyses. Such
+messages are deleted and moderated only when Jev confirms them as actionable
+spam under the normal per-category thresholds; clean, academy, or Jev-error
+outcomes leave them unmoderated. Non-matching messages after the budget are
+ignored as before. Matched words and message bodies are never logged or stored.
 
 As an optional diagnostics aid, the user ID in `DANIEL` can send private
 messages to the bot and receive a `Spam` verdict (`sí`/`no`), the category, the
@@ -178,14 +189,15 @@ carries the command is never classified as user content.
 
 ## Privacy and moderation behavior
 
-The text or caption being classified is sent to the configured Jev endpoint.
-It is sent without Telegram user IDs, group IDs, or group names. Review the
-current OpenCode Zen and provider privacy/retention terms before enabling the
-bot in a group, and inform group members that message content is processed by
-an external service.
+The text or caption being classified is sent to the configured Jev endpoint,
+along with any hidden `text_link` URLs and inline button labels/URLs extracted
+from that message (for group and `/check` paths). It is sent without Telegram
+user IDs, group IDs, or group names. Review the current OpenCode Zen and
+provider privacy/retention terms before enabling the bot in a group, and
+inform group members that message content is processed by an external service.
 
-The bot does not persist or log message bodies, captions, or authorization
-secrets. SQLite stores operational metadata needed for moderation: Telegram
+The bot does not persist or log message bodies, captions, button labels/URLs,
+or authorization secrets. SQLite stores operational metadata needed for moderation: Telegram
 user/group IDs, group registration metadata, global message/analysis counters,
 the numeric spam probability, the normalized spam category, and per-group
 ban/notice outcomes and safe error codes. Keep the database and its backups

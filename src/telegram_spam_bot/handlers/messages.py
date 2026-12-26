@@ -4,6 +4,7 @@ from aiogram import Bot, F, Router
 from aiogram.types import Message
 
 from telegram_spam_bot.handlers.check import is_check_command
+from telegram_spam_bot.handlers.content import build_analysis_text
 from telegram_spam_bot.handlers.deletion import delete_spam_message
 from telegram_spam_bot.services.message_processor import MessageProcessor
 from telegram_spam_bot.services.moderation import UserDisplay
@@ -83,13 +84,13 @@ def register_message_handlers(
             return
 
         user = message.from_user
-        content = message.text or message.caption
         if user is None or getattr(user, "is_bot", False):
-            return
-        if not isinstance(content, str) or not content.strip():
             return
         # Bot commands are not user content to classify.
         if is_check_command(message.text):
+            return
+        content = build_analysis_text(message)
+        if content is None or not content.strip():
             return
 
         try:

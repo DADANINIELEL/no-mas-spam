@@ -63,3 +63,45 @@ def test_every_declared_term_matches_itself_and_is_non_empty():
     for term in BLACKLIST_TERMS:
         assert term.strip()
         assert matches_blacklist(f"xx {term} yy") is True, term
+
+
+def test_user_reported_homoglyph_migration_message_matches():
+    text = (
+        "¡Nuеstro chat «ResiTAI» se muda! ‼️\n\n"
+        "Para seguir chаteando, pulsа el botón de abajo."
+    )
+
+    assert matches_blacklist(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "nos mudаmos al otro grupo",  # а cirílica en mudamos
+        "y luego retirе 5000",  # е cirílica en retiré
+        "сripto de regalo",  # с cirílica inicial
+        "mira estas нistorias de éxito",  # н cirílica por h
+        "рulsa el botón de abajo",  # р cirílica por p
+        "verifісa tu cuenta ahora",  # і y с cirílicas en verifica
+        "toca el botón para continuar",
+        "tocá el botón ahora",
+        "este grupo se muda esta noche",
+        "el chat se mudó de sitio",
+        "pulsa abajo para unirte",
+        "tienes el enlace en el botón",
+    ],
+)
+def test_cyrillic_homoglyphs_and_new_migration_button_terms_match(text: str):
+    assert matches_blacklist(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "la сriptografía moderna explicada",  # c cirílica + grafía
+        "мi grupo de amigos queda el sábado",  # м cirílica, sin término
+        "un botón rojo en la interfaz",
+    ],
+)
+def test_homoglyph_normalization_still_respects_boundaries_and_terms(text: str):
+    assert matches_blacklist(text) is False

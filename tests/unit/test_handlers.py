@@ -13,10 +13,14 @@ from telegram_spam_bot.handlers.check import register_check_handlers
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
 from telegram_spam_bot.handlers.private import register_private_inspection_handlers
-from telegram_spam_bot.repositories import GroupRepository
+from telegram_spam_bot.repositories import GroupRepository, UserRepository
+from telegram_spam_bot.services.classification import Classification
 from telegram_spam_bot.services.inspector import InspectionResult
 from telegram_spam_bot.services.jev import JevError
-from telegram_spam_bot.services.message_processor import ProcessResult
+from telegram_spam_bot.services.message_processor import (
+    MessageProcessor,
+    ProcessResult,
+)
 from telegram_spam_bot.services.moderation import UserDisplay
 
 
@@ -1126,3 +1130,118 @@ async def test_private_command_message_is_not_inspected():
     await callback(message)
 
     inspector.inspect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_automatic_handler_sends_button_url_and_deletes_spam_after_limit(
+    database,
+):
+    users = UserRepository(database)
+    classifier_results = [
+        Classification(0.05, "no_spam"),
+        Classification(0.96, "spam_publicidad"),
+    ]
+    classifier_calls = []
+
+    async def classify(text):
+        classifier_calls.append(text)
+        return classifier_results.pop(0)
+
+    class RecordingModeration:
+        def __init__(self):
+            self.banned = []
+
+        async def ban_everywhere(
+            self, user_id, spam_probability, *, category=None, display=None
+        ):
+            self.banned.append(user_id)
+            await users.mark_spam_detected(user_id, spam_probability)
+
+        async def spam_category_for(self, user_id):
+            return None
+
+    moderation = RecordingModeration()
+    proc_settings = SimpleNamespace(
+        classify_first_n=1,
+        spam_threshold=0.90,
+        threshold_for=lambda category: 0.70 if category == "spam_publicidad" else 0.90,
+    )
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        SimpleNamespace(classify=classify),
+        moderation,
+        proc_settings,
+    )
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+        delete_message=AsyncMock(),
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+
+    await router.message.trigger(
+        _message(text="hola buenas", user_id=88, message_id=101)
+    )
+    body = (
+        "¡Nuеstro chat «ResiTAI» se muda! ‼️\n\n"
+        "Para seguir chаteando, pulsа el botón de abajo."
+    )
+    spam_message = _message(text=body, user_id=88, message_id=777)
+    spam_message.reply_markup = SimpleNamespace(
+        inline_keyboard=[[SimpleNamespace(text="Unirse", url="https://t.me/+ResiTAI")]]
+    )
+    await router.message.trigger(spam_message)
+
+    assert classifier_calls == [
+        "hola buenas",
+        body + "\n[Botón: Unirse -> https://t.me/+ResiTAI]",
+    ]
+    assert moderation.banned == [88]
+    bot.delete_message.assert_awaited_once_with(chat_id=-1001, message_id=777)
+
+
+@pytest.mark.asyncio
+async def test_check_command_passes_inline_button_url_to_processor_and_deletes():
+    bot = _admin_bot("administrator")
+    processor = SimpleNamespace(
+        process=AsyncMock(
+            return_value=ProcessResult("spam_detected", 0.95, True, "spam_publicidad")
+        )
+    )
+    router = _register_check(bot, processor)
+    target = _reviewed_message(text="mensaje con botón", user_id=77, message_id=555)
+    target.reply_markup = SimpleNamespace(
+        inline_keyboard=[[SimpleNamespace(text="Ir", url="https://t.me/+oculto")]]
+    )
+    command = _check_command(reply_to=target)
+
+    await router.message.trigger(command)
+
+    assert processor.process.await_args.kwargs["text"] == (
+        "mensaje con botón\n[Botón: Ir -> https://t.me/+oculto]"
+    )
+    bot.delete_message.assert_awaited_once_with(chat_id=-1001, message_id=555)
+
+
+@pytest.mark.asyncio
+async def test_automatic_handler_appends_hidden_text_link_entity_url():
+    bot = SimpleNamespace(
+        get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member"))
+    )
+    processor = SimpleNamespace(
+        process=AsyncMock(return_value=ProcessResult("not_spam", 0.1, True, "no_spam"))
+    )
+    router = Router()
+    register_message_handlers(router, bot, processor)
+    message = _message(text="mira este mensaje importante", message_id=556)
+    message.entities = [
+        SimpleNamespace(type="text_link", url="https://t.me/+oculto2"),
+        SimpleNamespace(type="bold"),
+    ]
+
+    await router.message.trigger(message)
+
+    assert processor.process.await_args.kwargs["text"] == (
+        "mira este mensaje importante\n[Enlace: https://t.me/+oculto2]"
+    )

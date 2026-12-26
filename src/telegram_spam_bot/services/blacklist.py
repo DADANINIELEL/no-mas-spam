@@ -45,6 +45,13 @@ BLACKLIST_TERMS: tuple[str, ...] = (
     "mudanza del grupo",
     "nuevo grupo oficial",
     "nuestro nuevo grupo",
+    "se muda",
+    "se mudó",
+    "pulsa el botón",
+    "toca el botón",
+    "botón de abajo",
+    "pulsa abajo",
+    "enlace en el botón",
     # Phishing / señuelos / premios falsos
     "verifica tu cuenta",
     "verifique su cuenta",
@@ -59,8 +66,31 @@ BLACKLIST_TERMS: tuple[str, ...] = (
 )
 
 
+_CYRILLIC_HOMOGLYPHS = str.maketrans(
+    {
+        "а": "a",
+        "в": "b",
+        "е": "e",
+        "і": "i",
+        "ј": "j",
+        "к": "k",
+        "м": "m",
+        "н": "h",
+        "о": "o",
+        "р": "p",
+        "с": "c",
+        "ѕ": "s",
+        "т": "t",
+        "у": "y",
+        "х": "x",
+        "һ": "h",
+    }
+)
+
+
 def _normalize(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    folded = text.casefold().translate(_CYRILLIC_HOMOGLYPHS)
+    decomposed = unicodedata.normalize("NFKD", folded)
     without_marks = "".join(
         char for char in decomposed if not unicodedata.combining(char)
     )
@@ -78,7 +108,7 @@ def _compile_term(term: str) -> str:
 
 
 _BLACKLIST_PATTERN = re.compile(
-    "|".join(_compile_term(term) for term in BLACKLIST_TERMS)
+    "|".join(dict.fromkeys(_compile_term(term) for term in BLACKLIST_TERMS))
 )
 
 

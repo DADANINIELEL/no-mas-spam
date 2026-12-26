@@ -66,3 +66,19 @@ def test_publicidad_category_covers_group_migration_with_invitation():
     assert "mudanza" in criteria
     assert "invitación" in criteria
     assert "enlace" in criteria
+
+
+def test_true_criteria_treat_button_call_to_action_as_migration_invitation():
+    """An invitation to tap the access button counts as the invite half of
+    a migration scam even when the link sits on the button, not the body."""
+    criteria = SPAM_CRITERIA["true"]
+    assert "botón" in criteria
+    assert "pulsar" in criteria
+    assert "traslada" in criteria
+
+
+def test_false_criteria_for_migration_also_require_no_access_button_invite():
+    """The benign migration branch must exclude invitations to tap a button."""
+    criteria = SPAM_CRITERIA["false"]
+    assert "sin invitar a pulsar" in criteria
+    assert "botón de acceso" in criteria

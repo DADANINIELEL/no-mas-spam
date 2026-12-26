@@ -6,6 +6,7 @@ from aiogram import Bot, F, Router
 from aiogram.types import Message
 
 from telegram_spam_bot.config import Settings
+from telegram_spam_bot.handlers.content import build_analysis_text
 from telegram_spam_bot.handlers.deletion import delete_spam_message
 from telegram_spam_bot.services.message_processor import (
     MessageProcessor,
@@ -71,8 +72,8 @@ def register_check_handlers(
         if author is None or getattr(author, "is_bot", False):
             await message.answer(_NO_BOT)
             return
-        content = target.text or target.caption
-        if not isinstance(content, str) or not content.strip():
+        content = build_analysis_text(target)
+        if content is None or not content.strip():
             await message.answer(_NO_TEXT)
             return
 
