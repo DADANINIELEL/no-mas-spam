@@ -463,3 +463,131 @@ async def test_academy_exemption_uses_the_default_threshold(database):
     result = await processor.process(-1001, "group", None, 42, "curso")
 
     assert result.status == "exempt_ad"
+
+
+@pytest.mark.asyncio
+async def test_blacklisted_message_after_limit_is_moderated_only_when_ai_confirms(
+    database,
+):
+    moderation = FakeModeration()
+    users = UserRepository(database)
+    classifier = FakeClassifier(
+        [
+            0.1,
+            0.2,
+            Classification(0.95, "spam_publicidad"),
+        ]
+    )
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        moderation,
+        settings(first_n=2),
+    )
+
+    first = await processor.process(-1001, "group", None, 42, "hola a todos")
+    second = await processor.process(-1001, "group", None, 42, "buenas tardes")
+    clean_after_limit = await processor.process(
+        -1001, "group", None, 42, "alguien tiene los apuntes de ayer"
+    )
+    blacklisted_after_limit = await processor.process(
+        -1001, "group", None, 42, "nos mudamos a https://t.me/+abc123"
+    )
+
+    assert [first.status, second.status] == ["not_spam", "not_spam"]
+    assert clean_after_limit.status == "ignored_limit"
+    assert clean_after_limit.classified is False
+    assert blacklisted_after_limit.status == "spam_detected"
+    assert blacklisted_after_limit.classified is True
+    assert blacklisted_after_limit.category == "spam_publicidad"
+    assert classifier.calls == [
+        "hola a todos",
+        "buenas tardes",
+        "nos mudamos a https://t.me/+abc123",
+    ]
+    assert moderation.calls == [(42, 0.95, "spam_publicidad", None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("classification", "text", "expected_status"),
+    [
+        (Classification(0.40, "no_spam"), "alguien sabe que es cripto", "not_spam"),
+        (
+            Classification(0.95, "anuncio_academia"),
+            "nos mudamos al aula del curso",
+            "exempt_ad",
+        ),
+    ],
+)
+async def test_blacklisted_message_after_limit_is_not_moderated_without_ai_confirmation(
+    database, classification, text, expected_status
+):
+    moderation = FakeModeration()
+    users = UserRepository(database)
+    classifier = FakeClassifier([0.1, classification])
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        moderation,
+        settings(first_n=1),
+    )
+
+    await processor.process(-1001, "group", None, 42, "primer mensaje")
+    result = await processor.process(-1001, "group", None, 42, text)
+
+    assert result.status == expected_status
+    assert result.classified is True
+    assert classifier.calls == ["primer mensaje", text]
+    assert moderation.calls == []
+    assert (await users.get(42)).spam_detected_at is None
+
+
+@pytest.mark.asyncio
+async def test_blacklisted_message_after_limit_fails_open_on_jev_error(
+    database, caplog
+):
+    moderation = FakeModeration()
+    users = UserRepository(database)
+    secret_text = "cripto secreto-body-99"
+    classifier = FakeClassifier([0.1, RuntimeError("boom")])
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        moderation,
+        settings(first_n=1),
+    )
+
+    await processor.process(-1001, "group", None, 42, "hola")
+    result = await processor.process(-1001, "group", None, 42, secret_text)
+
+    assert result.status == "jevs_error"
+    assert result.classified is False
+    assert moderation.calls == []
+    assert (await users.get(42)).spam_detected_at is None
+    assert secret_text not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_already_flagged_user_with_blacklisted_message_skips_ai(database):
+    users = UserRepository(database)
+    await users.mark_spam_detected(99, 0.97)
+    classifier = FakeClassifier([])
+    processor = MessageProcessor(
+        users,
+        GroupRepository(database),
+        classifier,
+        FakeModeration(),
+        settings(first_n=1),
+    )
+
+    result = await processor.process(
+        -1001, "group", None, 99, "nos mudamos a t.me/+xyz"
+    )
+
+    assert result.status == "spam_detected"
+    assert result.classified is False
+    assert classifier.calls == []

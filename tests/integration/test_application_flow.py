@@ -223,6 +223,59 @@ async def test_four_non_spam_messages_enforce_composed_successful_analysis_limit
 
 
 @pytest.mark.asyncio
+async def test_blacklist_triggers_ai_after_limit_and_only_bans_when_confirmed(
+    database,
+):
+    user_id = 77
+    jev = FakeJev(
+        [
+            0.1,
+            0.2,
+            0.15,
+            Classification(0.25, "no_spam"),
+            Classification(0.96, "spam_publicidad"),
+        ]
+    )
+    bot = FakeTelegramBot()
+    groups, users, attempts, processor = await compose(database, jev, bot)
+    for chat_id in (-1001, -1002):
+        await groups.set_membership(chat_id, None, "supergroup", "member", True)
+
+    normal_texts = [
+        "mensaje cotidiano uno",
+        "mensaje cotidiano dos",
+        "mensaje cotidiano tres",
+    ]
+    initial = [
+        await processor.process(-1001, "supergroup", None, user_id, text)
+        for text in normal_texts
+    ]
+    plain_after_limit = await processor.process(
+        -1001, "supergroup", None, user_id, "mensaje cotidiano cuatro"
+    )
+    benign_blacklisted = await processor.process(
+        -1001, "supergroup", None, user_id, "¿alguien recomienda cripto para aprender?"
+    )
+    spam_blacklisted = await processor.process(
+        -1001, "supergroup", None, user_id, "NOS MUDAMOS, únete en https://t.me/+nuevo"
+    )
+
+    assert [result.status for result in initial] == ["not_spam"] * 3
+    assert plain_after_limit.status == "ignored_limit"
+    assert benign_blacklisted.status == "not_spam"
+    assert spam_blacklisted.status == "spam_detected"
+    assert jev.calls == [
+        *normal_texts,
+        "¿alguien recomienda cripto para aprender?",
+        "NOS MUDAMOS, únete en https://t.me/+nuevo",
+    ]
+    assert {chat_id for chat_id, _, _ in bot.bans} == {-1001, -1002}
+    assert all(uid == user_id for _, uid, _ in bot.bans)
+    assert (await users.get(user_id)).spam_detected_at is not None
+    assert await attempts.list_pending() == []
+
+
+@pytest.mark.asyncio
 async def test_already_flagged_user_keeps_the_category_stored_with_the_detection(
     database,
 ):

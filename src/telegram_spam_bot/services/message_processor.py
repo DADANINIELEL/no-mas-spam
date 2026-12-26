@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import logging
 import math
-from typing import AsyncIterator, Literal, Protocol
+from typing import AsyncIterator, Callable, Literal, Protocol
 
 from telegram_spam_bot.config import Settings
 from telegram_spam_bot.repositories import GroupRepository, UserRepository
+from telegram_spam_bot.services.blacklist import matches_blacklist
 from telegram_spam_bot.services.classification import (
     Classification,
     is_actionable_spam,
@@ -100,12 +101,14 @@ class MessageProcessor:
         classifier: Classifier,
         moderation: Moderation,
         settings: Settings,
+        blacklist_matcher: Callable[[str], bool] = matches_blacklist,
     ) -> None:
         self._users = users
         self._groups = groups
         self._classifier = classifier
         self._moderation = moderation
         self._settings = settings
+        self._blacklist_matcher = blacklist_matcher
         self._user_locks = _UserLockPool()
 
     async def process(
@@ -156,7 +159,10 @@ class MessageProcessor:
 
         await self._groups.upsert_observed(chat_id, title, chat_type)
         counters = await self._users.record_eligible_message(user_id)
-        if counters.successful_analysis_count >= self._settings.classify_first_n:
+        if (
+            counters.successful_analysis_count >= self._settings.classify_first_n
+            and not self._blacklist_matcher(text)
+        ):
             return ProcessResult("ignored_limit")
 
         try:

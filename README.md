@@ -77,7 +77,7 @@ deployment through Dokploy's GitHub integration/webhook.
 | `JEV_FALLBACK_MODEL` | No | Unset. Model used when `JEV_MODEL` fails transiently. |
 | `JEV_MIN_INTERVAL_SECONDS` | No | `5`; minimum seconds between Jev requests. `0` disables the pacing. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
-| `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. |
+| `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. Messages matching the static blacklist still reach Jev after this budget is spent. |
 | `SPAM_THRESHOLD` | No | `0.90`; default ban threshold for `no_spam` and `otro`. |
 | `SPAM_THRESHOLD_ESTAFA` | No | `0.50`; ban threshold applied to `spam_estafa`. |
 | `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; ban threshold applied to `spam_publicidad`. |
@@ -110,15 +110,29 @@ Migration announcements without an invitation, link, or contact to the new
 destination, and plain invite links without those signals, are not spam on
 their own; migration announcements with an invitation/link/contact fall under
 `spam_publicidad`. A ban is attempted only when `is_spam` is strictly above the
-threshold
-that applies to its category (`spam_estafa` 0.50, `spam_publicidad` 0.70,
-otherwise `SPAM_THRESHOLD`) **and** the category is not `anuncio_academia`, so
-legitimate academy and course advertisements (computer science, public-exam
-prep, languages) are treated as valid. That case is
-reported with the `exempt_ad` status. A Jev failure is fail-open: the message is
-not banned for that failure, and the failed call does not use one of the user's
-successful analysis slots. Once spam is detected, later messages do not trigger
-further classification for that user.
+threshold that applies to its category (`spam_estafa` 0.50, `spam_publicidad`
+0.70, otherwise `SPAM_THRESHOLD`) **and** the category is not `anuncio_academia`,
+so legitimate academy and course advertisements (computer science, public-exam
+prep, languages) are treated as valid. That case is reported with the
+`exempt_ad` status. A Jev failure is fail-open: the message is not banned for
+that failure, and the failed call does not use one of the user's successful
+analysis slots. Once spam is detected, later messages do not trigger further
+classification for that user.
+
+A static, AI-free keyword filter runs before the `CLASSIFY_FIRST_N` budget check
+(`BLACKLIST_TERMS` and `matches_blacklist` in
+`src/telegram_spam_bot/services/blacklist.py`). It checks **every** eligible
+group message regardless of how many analyses the user has already had, using
+case- and accent-insensitive whole-word/phrase matching (plus literal `t.me/+`)
+over terms related to positive spam detections (scam/investment lures,
+referral/opaque invites, group-migration announcements, and phishing/prize
+bait). The blacklist never bans by itself: a match only lets the message
+bypass `ignored_limit` so Jev still reviews it after the user's first N
+analyses. Such messages are deleted and moderated only when Jev confirms them
+as actionable spam under the normal per-category thresholds; clean, academy,
+or Jev-error outcomes leave them unmoderated. Non-matching messages after the
+budget are ignored as before. Matched words and message bodies are never
+logged or stored.
 
 As an optional diagnostics aid, the user ID in `DANIEL` can send private
 messages to the bot and receive a `Spam` verdict (`sí`/`no`), the category, the
@@ -138,9 +152,10 @@ or supergroup. The command has no effect outside a group.
 The reviewed message goes through the same pipeline as any other new group
 message, so the outcome is the one the bot would have reached on its own:
 
-- The user's global `CLASSIFY_FIRST_N` budget is respected. When the user
-  already has that many successful analyses, the reply says that the user
-  already has several messages and the message is not classified.
+- The user's global `CLASSIFY_FIRST_N` budget is respected unless the message
+  matches the static blacklist. When the user already has that many successful
+  analyses and the message does not match the blacklist, the reply says that
+  the user already has several messages and the message is not classified.
 - The threshold that applies to the Jev category of the message decides whether
   it is spam, and `anuncio_academia` messages stay exempt.
 - A spam message is deleted from that group and the user is banned in every
