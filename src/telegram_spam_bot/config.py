@@ -21,7 +21,7 @@ class Settings:
     log_level: str
     spam_threshold_estafa: float = 0.50
     spam_threshold_publicidad: float = 0.70
-    daniel_user_id: int | None = None
+    proprietario_user_id: int | None = None
     jev_fallback_model: str | None = None
     jev_min_interval_seconds: float = 5.0
 
@@ -86,7 +86,7 @@ class Settings:
             spam_threshold_publicidad=spam_threshold_publicidad,
             jev_timeout_seconds=jev_timeout_seconds,
             log_level=os.getenv("LOG_LEVEL", "INFO"),
-            daniel_user_id=_optional_int("DANIEL"),
+            proprietario_user_id=_optional_int("PROPIETARIO"),
             jev_fallback_model=_optional_text("JEV_FALLBACK_MODEL"),
             jev_min_interval_seconds=jev_min_interval_seconds,
         )

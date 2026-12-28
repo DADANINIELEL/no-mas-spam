@@ -118,11 +118,11 @@ async def main() -> None:
         # The /check command must be registered before the message handler:
         # aiogram stops the propagation on the first handler that matches.
         register_check_handlers(
-            router, bot, processor, settings, settings.daniel_user_id
+            router, bot, processor, settings, settings.proprietario_user_id
         )
         register_message_handlers(router, bot, processor)
         register_private_inspection_handlers(
-            router, inspector, settings.daniel_user_id
+            router, inspector, settings.proprietario_user_id
         )
 
         dispatcher = Dispatcher()

@@ -397,7 +397,7 @@ async def test_main_resumes_pending_before_polling_and_closes_all_resources(monk
         spam_threshold = 0.9
         jev_timeout_seconds = 1
         log_level = "INFO"
-        daniel_user_id = 42
+        proprietario_user_id = 42
 
     settings_loader = Mock(return_value=FakeSettings())
     monkeypatch.setattr(
@@ -824,7 +824,7 @@ async def test_group_owner_check_is_allowed():
 
 
 @pytest.mark.asyncio
-async def test_daniel_check_is_allowed_without_admin_membership():
+async def test_proprietario_check_is_allowed_without_admin_membership():
     bot = _admin_bot("member")
     processor = SimpleNamespace(
         process=AsyncMock(

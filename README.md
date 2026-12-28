@@ -95,7 +95,7 @@ Dokploy con GitHub.
 | `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; umbral de baneo aplicado a `spam_publicidad`. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` segundos. |
 | `LOG_LEVEL` | No | `INFO`. |
-| `DANIEL` | No | Sin valor. ID de usuario de Telegram autorizado a enviar mensajes privados al bot para obtener clasificaciones bajo demanda y a usar `/check` en cualquier grupo (`DANIEL` es solo el nombre de la variable; el valor es el ID numérico de Telegram). |
+| `PROPIETARIO` | No | Sin valor. ID numérico de usuario de Telegram autorizado a enviar mensajes privados al bot para obtener clasificaciones bajo demanda y a usar `/check` en cualquier grupo. |
 
 OpenCode Zen aplica un límite de peticiones por clave de API y responde con HTTP
 429 al superarlo. El bot lo gestiona de dos formas. Por un lado, modera su
@@ -163,19 +163,19 @@ dejan sin moderar. Los mensajes que no coinciden con la lista negra, una vez
 agotado el cupo, se ignoran como antes. Las palabras coincidentes y el cuerpo de
 los mensajes nunca se registran en logs ni se guardan.
 
-Como ayuda opcional de diagnóstico, el ID de usuario indicado en `DANIEL` puede
+Como ayuda opcional de diagnóstico, el ID de usuario indicado en `PROPIETARIO` puede
 enviar mensajes privados al bot y recibir un veredicto `Spam` (`sí`/`no`), la
 categoría, la probabilidad de Jev y el umbral configurado. El veredicto `Spam`
 refleja la política completa de baneo: es `sí` solo cuando la probabilidad es
 estrictamente superior al umbral y la categoría no es `anuncio_academia`. Esta
 vía privada es de solo lectura: no modifica contadores, no guarda nada sobre el
 mensaje ni intenta baneos. Los demás chats privados se ignoran, y la función está
-inactiva cuando `DANIEL` no está definido o está vacío.
+inactiva cuando `PROPIETARIO` no está definido o está vacío.
 
 ## El comando `/check`
 
 Los administradores del grupo, el propietario del grupo y el ID de usuario
-indicado en `DANIEL` pueden revisar un mensaje concreto bajo demanda
+indicado en `PROPIETARIO` pueden revisar un mensaje concreto bajo demanda
 respondiendo a él con `/check` dentro de un grupo o supergrupo. El comando no
 tiene efecto fuera de un grupo. Cualquier otra persona que lo use en un grupo
 recibe `No tienes permiso para usar /check en este grupo.`
