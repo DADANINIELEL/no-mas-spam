@@ -1,187 +1,203 @@
-# Telegram group spam moderation bot
+# Bot de moderación de spam para grupos de Telegram
 
-This bot evaluates eligible messages in Telegram groups with OpenCode Zen's Jev
-classifier. When a user's spam probability is strictly above the configured
-threshold and the message is not an `anuncio_academia` advertisement, it
-attempts to ban that user in every active group where the bot is present.
-Academy and course advertisements above the threshold are exempt.
+Este bot evalúa los mensajes elegibles de grupos de Telegram con el
+clasificador Jev de OpenCode Zen. Cuando la probabilidad de spam de un usuario
+es estrictamente superior al umbral configurado y el mensaje no es un anuncio
+de `anuncio_academia`, intenta banear a ese usuario en todos los grupos activos
+donde está presente el bot. Los anuncios de academias y cursos por encima del
+umbral están exentos.
 
-The bot is aimed at Spanish-language groups: its classifier prompts, static
-blacklist terms, and Telegram replies are in Spanish. The Jev prompt still
-instructs the model not to mark a message as spam merely for being in another
-language.
+El bot está pensado para grupos en español: las instrucciones enviadas al
+clasificador, los términos de la lista negra estática y las respuestas en
+Telegram están en español. Aun así, la instrucción a Jev indica al modelo que
+no marque un mensaje como spam solo por estar en otro idioma.
 
-## Requirements and setup
+## Requisitos y puesta en marcha
 
-- Python 3.11 or newer.
-- A Telegram bot created with [@BotFather](https://t.me/BotFather).
-- An OpenCode Zen API key with access to the configured Jev model.
+- Python 3.11 o superior.
+- Un bot de Telegram creado con [@BotFather](https://t.me/BotFather).
+- Una clave de API de OpenCode Zen con acceso al modelo Jev configurado.
 
-1. Create the bot with BotFather and keep its token private.
-2. Add the bot to each group as an administrator. Grant it permission to ban or
-   restrict members and to send group messages, so it can moderate users and
-   report each group's outcome. The bot tracks groups from its membership
-   updates and observed group messages.
-3. Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and sync
-   the project dependencies:
+1. Crea el bot con BotFather y mantén su token en privado.
+2. Añade el bot a cada grupo como administrador. Concédele permiso para banear
+   o restringir miembros y para enviar mensajes al grupo, de modo que pueda
+   moderar usuarios e informar del resultado en cada grupo. El bot registra los
+   grupos a partir de las actualizaciones de su propia membresía y de los
+   mensajes observados en ellos.
+3. Instala [uv](https://docs.astral.sh/uv/getting-started/installation/) y
+   sincroniza las dependencias del proyecto:
 
    ```sh
    uv sync --extra test
    ```
 
-4. Set the required environment variables `BOT_TOKEN` and `OPENCODE_API_KEY`.
-   For local development, they can go in a `.env` file in the project root;
-   `.env` is git-ignored. In deployment, use the platform's secret manager or
-   environment configuration instead. Never commit real credentials.
-5. Set `DB_PATH` to a writable location on persistent storage. The default is
-   `./data/bot.sqlite3`; the bot creates the parent directory, but the storage
-   must survive restarts. Use one running bot instance with this SQLite setup.
-6. Start long polling:
+4. Define las variables de entorno obligatorias `BOT_TOKEN` y `OPENCODE_API_KEY`.
+   Para desarrollo local pueden ir en un archivo `.env` en la raíz del proyecto;
+   `.env` está ignorado por git. En el despliegue, utiliza el gestor de secretos
+   de la plataforma o su configuración de entorno. No subas nunca credenciales
+   reales al repositorio.
+5. Define `DB_PATH` apuntando a una ubicación escribible en almacenamiento
+   persistente. El valor por defecto es `./data/bot.sqlite3`; el bot crea el
+   directorio padre, pero el almacenamiento debe sobrevivir a los reinicios. Con
+   esta configuración de SQLite, ejecuta una sola instancia del bot en marcha.
+6. Inicia el sondeo continuo (long polling):
 
    ```sh
    uv run python -m telegram_spam_bot.main
    ```
 
-7. Run the tests:
+7. Ejecuta los tests:
 
    ```sh
    uv run --extra test pytest -q
    ```
 
-## Deploy with Dokploy
+## Despliegue con Dokploy
 
-This bot uses Telegram long polling, so it does not need an exposed HTTP port or
-a GitHub Actions workflow. Dokploy can build the included `Dockerfile` and
-redeploy it when GitHub notifies Dokploy of a push:
+Este bot usa long polling de Telegram, así que no necesita un puerto HTTP
+expuesto ni un workflow de GitHub Actions. Dokploy puede construir el
+`Dockerfile` incluido y volver a desplegarlo cuando GitHub le avise de un push:
 
-1. In Dokploy, create an **Application** from your GitHub repository and select
-   the branch you want to deploy.
-2. Set the build type to **Dockerfile** and the Dockerfile path to `Dockerfile`.
-   Enable automatic deployments for the repository/branch so Dokploy deploys
-   on each push.
-3. Add `BOT_TOKEN` and `OPENCODE_API_KEY` as environment variables in the
-   application settings. Add any optional settings there too; do not commit
-   secrets or deploy a `.env` file.
-4. Add persistent storage mounted at `/data` in the container. The image sets
-   `DB_PATH=/data/bot.sqlite3`; keep this path on the persistent volume and make
-   it writable by the container (the image runs as root).
-5. Deploy the application. No port mapping is needed. Run a single replica with
-   this SQLite setup; multiple bot instances are not supported.
+1. En Dokploy, crea una **Application** desde tu repositorio de GitHub y elige
+   la rama que quieras desplegar.
+2. Selecciona **Dockerfile** como tipo de build y `Dockerfile` como ruta del
+   Dockerfile. Activa los despliegues automáticos del repositorio/rama para que
+   Dokploy despliegue en cada push.
+3. Añade `BOT_TOKEN` y `OPENCODE_API_KEY` como variables de entorno en los
+   ajustes de la aplicación. Añade ahí también cualquier ajuste opcional; no
+   subas secretos al repositorio ni despliegues un archivo `.env`.
+4. Añade almacenamiento persistente montado en `/data` dentro del contenedor.
+   La imagen define `DB_PATH=/data/bot.sqlite3`; mantén esa ruta en el volumen
+   persistente y asegúrate de que sea escribible por el contenedor (la imagen
+   se ejecuta como root).
+5. Despliega la aplicación. No hace falta mapear ningún puerto. Ejecuta una sola
+   réplica con esta configuración de SQLite; no se admiten varias instancias
+   del bot.
 
-After setup, pushing to the selected branch triggers a new image build and
-deployment through Dokploy's GitHub integration/webhook.
+Tras la configuración, hacer push a la rama seleccionada dispara una nueva
+construcción de la imagen y el despliegue a través de la integración/webhook de
+Dokploy con GitHub.
 
-### Configuration
+### Configuración
 
-| Variable | Required | Default / meaning |
+| Variable | Obligatoria | Valor por defecto / significado |
 | --- | --- | --- |
-| `BOT_TOKEN` | Yes | Telegram bot token from BotFather. |
-| `OPENCODE_API_KEY` | Yes | OpenCode Zen API key. |
-| `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (must use HTTPS). |
+| `BOT_TOKEN` | Sí | Token del bot de Telegram obtenido con BotFather. |
+| `OPENCODE_API_KEY` | Sí | Clave de API de OpenCode Zen. |
+| `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (debe usar HTTPS). |
 | `JEV_MODEL` | No | `jev-1.14`. |
-| `JEV_FALLBACK_MODEL` | No | Unset. Model used when `JEV_MODEL` fails transiently. |
-| `JEV_MIN_INTERVAL_SECONDS` | No | `5`; minimum seconds between Jev requests. `0` disables the pacing. |
-| `DB_PATH` | No | `./data/bot.sqlite3`; use persistent, writable storage. |
-| `CLASSIFY_FIRST_N` | No | `3` successful analyses per user, globally across groups. Messages matching the static blacklist still reach Jev after this budget is spent. |
-| `SPAM_THRESHOLD` | No | `0.90`; default ban threshold for `no_spam` and `otro`. |
-| `SPAM_THRESHOLD_ESTAFA` | No | `0.50`; ban threshold applied to `spam_estafa`. |
-| `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; ban threshold applied to `spam_publicidad`. |
-| `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
+| `JEV_FALLBACK_MODEL` | No | Sin valor. Modelo usado cuando `JEV_MODEL` falla de forma transitoria. |
+| `JEV_MIN_INTERVAL_SECONDS` | No | `5`; segundos mínimos entre peticiones a Jev. `0` desactiva el ritmo. |
+| `DB_PATH` | No | `./data/bot.sqlite3`; usa almacenamiento persistente y escribible. |
+| `CLASSIFY_FIRST_N` | No | `3` análisis correctos por usuario, de forma global entre grupos. Los mensajes que coinciden con la lista negra estática llegan a Jev incluso tras agotarse ese cupo. |
+| `SPAM_THRESHOLD` | No | `0.90`; umbral de baneo por defecto para `no_spam` y `otro`. |
+| `SPAM_THRESHOLD_ESTAFA` | No | `0.50`; umbral de baneo aplicado a `spam_estafa`. |
+| `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; umbral de baneo aplicado a `spam_publicidad`. |
+| `JEV_TIMEOUT_SECONDS` | No | `30` segundos. |
 | `LOG_LEVEL` | No | `INFO`. |
-| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results and to run `/check` in any group (`DANIEL` is only the variable's name; the value is a numeric Telegram user ID). |
+| `DANIEL` | No | Sin valor. ID de usuario de Telegram autorizado a enviar mensajes privados al bot para obtener clasificaciones bajo demanda y a usar `/check` en cualquier grupo (`DANIEL` es solo el nombre de la variable; el valor es el ID numérico de Telegram). |
 
-OpenCode Zen applies a request rate limit per API key and answers with HTTP
-429 once it is exceeded. The bot handles that in two ways. It paces its own
-requests: `JEV_MIN_INTERVAL_SECONDS` sets the minimum delay between the start
-of two Jev requests, so a burst of messages from different users is queued
-instead of sent at once. When a request still fails with a rate limit, a
-server error, or a network error, the client continues with the model named in
-`JEV_FALLBACK_MODEL` when it is set and different from `JEV_MODEL`; a
-`Retry-After` header, when the endpoint sends one, replaces the retry delay.
-An invalid response is never retried with another model, and a non-transient
-status such as 401 is never retried at all. The recommended cheap setup is
-`JEV_MODEL=jev-1.13-free` together with `JEV_FALLBACK_MODEL=jev-1.14`, so a
-rate-limited free model does not let a spam message through unmoderated.
+OpenCode Zen aplica un límite de peticiones por clave de API y responde con HTTP
+429 al superarlo. El bot lo gestiona de dos formas. Por un lado, modera su
+propio ritmo: `JEV_MIN_INTERVAL_SECONDS` fija la espera mínima entre el inicio
+de dos peticiones a Jev, de modo que una ráfaga de mensajes de distintos
+usuarios se encola en vez de enviarse toda de golpe. Por otro, cuando una
+petición aun así falla por límite de peticiones, error del servidor o error de
+red, el cliente pasa al modelo indicado en `JEV_FALLBACK_MODEL` cuando está
+definido y es distinto de `JEV_MODEL`; si el endpoint envía una cabecera
+`Retry-After`, esa espera sustituye al retraso de reintento. Una respuesta
+inválida nunca se reintenta con otro modelo, y un estado no transitorio como
+401 no se reintenta nunca. La configuración barata recomendada es
+`JEV_MODEL=jev-1.13-free` junto con `JEV_FALLBACK_MODEL=jev-1.14`, para que un
+modelo gratuito limitado no deje pasar spam sin moderar.
 
-Only non-empty text messages and captions from eligible human non-admin group
-members are classified. Each message is classified with two Jev questions: a
-spam probability (`is_spam`) and a category among `no_spam`, `anuncio_academia`,
-`spam_estafa`, `spam_publicidad`, and `otro`. The `is_spam` question carries
-explicit criteria that treat guaranteed-return testimonials, trading/investment
-referrals, unsolicited recruitment, and group-migration announcements that
-also invite members to join (or give a link/contact for) another group or
-channel as spam, so scam and member-poaching patterns are scored higher.
-Migration announcements without an invitation, link, or contact to the new
-destination, and plain invite links without those signals, are not spam on
-their own; migration announcements with an invitation/link/contact fall under
-`spam_publicidad`. A ban is attempted only when `is_spam` is strictly above the
-threshold that applies to its category (`spam_estafa` 0.50, `spam_publicidad`
-0.70, otherwise `SPAM_THRESHOLD`) **and** the category is not `anuncio_academia`,
-so legitimate academy and course advertisements (computer science, public-exam
-prep, languages) are treated as valid. That case is reported with the
-`exempt_ad` status. A Jev failure is fail-open: the message is not banned for
-that failure, and the failed call does not use one of the user's successful
-analysis slots. Once spam is detected, later messages do not trigger further
-classification for that user.
+Solo se clasifican mensajes de texto y pies de foto no vacíos de miembros humanos
+del grupo que no sean administradores y que sean elegibles. Cada mensaje se
+clasifica con dos preguntas a Jev: una probabilidad de spam (`is_spam`) y una
+categoría entre `no_spam`, `anuncio_academia`, `spam_estafa`, `spam_publicidad` y
+`otro`. La pregunta `is_spam` incluye criterios explícitos que tratan como spam
+los testimonios de rentabilidad garantizada, los referidos de trading o
+inversión, el reclutamiento no solicitado y los anuncios de mudanza del grupo
+que además invitan a unirse (o dan un enlace/contacto) a otro grupo o canal,
+para que los patrones de estafa y de captación de miembros obtengan una puntuación
+más alta. Los anuncios de mudanza sin invitación, enlace o contacto hacia el
+nuevo destino, y los simples enlaces de invitación sin esas señales, no se
+consideran spam por sí solos; los anuncios de mudanza con invitación, enlace o
+contacto entran en `spam_publicidad`. Solo se intenta un baneo cuando `is_spam`
+es estrictamente superior al umbral que corresponde a su categoría
+(`spam_estafa` 0.50, `spam_publicidad` 0.70, en los demás casos `SPAM_THRESHOLD`)
+**y** la categoría no es `anuncio_academia`, de modo que los anuncios legítimos
+de academias y cursos (informática, oposiciones, idiomas) se tratan como válidos.
+Ese caso se informa con el estado `exempt_ad`. Un fallo de Jev es *fail-open*:
+el mensaje no se banea por ese fallo y esa llamada fallida no consume una de las
+plazas de análisis correctos del usuario. Una vez detectado spam, los mensajes
+posteriores de ese usuario ya no se vuelven a clasificar.
 
-For automatic group moderation and `/check`, the text sent to both filters
-combines the message body/caption with hidden hyperlink destinations (`text_link`
-entities, appended as `[Enlace: <url>]`) and inline keyboard buttons that carry
-a URL (`url` or `login_url`, appended as `[Botón: <label> -> <url>]`). Callback
-buttons without URLs are ignored, and URLs already present in the body are not
-repeated. Messages that only carry URL buttons are also reviewable.
+Para la moderación automática del grupo y `/check`, el texto que se envía a ambos
+filtros combina el cuerpo o pie de foto del mensaje con los destinos ocultos de
+hipervínculos (entidades `text_link`, añadidas como `[Enlace: <url>]`) y con los
+botones de teclado en línea que llevan una URL (`url` o `login_url`, añadidos
+como `[Botón: <label> -> <url>]`). Los botones de callback sin URL se ignoran, y
+las URLs que ya aparecen en el cuerpo no se repiten. Los mensajes que solo
+contienen botones con URL también se pueden revisar.
 
-A static, AI-free keyword filter runs before the `CLASSIFY_FIRST_N` budget check
-(`BLACKLIST_TERMS` and `matches_blacklist` in
-`src/telegram_spam_bot/services/blacklist.py`). It checks **every** eligible
-group message regardless of how many analyses the user has already had, using
-case- and accent-insensitive whole-word/phrase matching (plus literal `t.me/+`)
-and folding common Cyrillic lookalike letters into Latin (`а`→`a`, `е`→`e`,
-`с`→`c`, `р`→`p`, etc.) to resist homoglyph obfuscation. Terms cover positive
-spam detections: scam/investment lures, referral/opaque invites,
-group-migration announcements (including `se muda` and button call-to-action
-phrases like `pulsa el botón` / `botón de abajo`), and phishing/prize bait. The
-Jev spam criteria likewise treat inviting members to tap an access button on a
-migration/move/closure announcement as the invitation half of the pattern.
-The blacklist never bans by itself: a match only lets the message bypass
-`ignored_limit` so Jev still reviews it after the user's first N analyses. Such
-messages are deleted and moderated only when Jev confirms them as actionable
-spam under the normal per-category thresholds; clean, academy, or Jev-error
-outcomes leave them unmoderated. Non-matching messages after the budget are
-ignored as before. Matched words and message bodies are never logged or stored.
+Un filtro estático de palabras clave, sin IA, se ejecuta antes de comprobar el
+cupo de `CLASSIFY_FIRST_N` (`BLACKLIST_TERMS` y `matches_blacklist` en
+`src/telegram_spam_bot/services/blacklist.py`). Comprueba **cada** mensaje
+elegible del grupo, independientemente de cuántos análisis haya tenido ya el
+usuario, comparando palabras o frases completas sin distinguir mayúsculas ni
+tildes (más el literal `t.me/+`), y convirtiendo las letras cirílicas visuales
+habituales a latinas (`а`→`a`, `е`→`e`, `с`→`c`, `р`→`p`, etc.) para resistir el
+camuflaje por homoglifos. Los términos cubren detecciones positivas de spam:
+señuelos de estafa o inversión, invitaciones de referido u opacas, anuncios de
+traslado del grupo (incluyendo `se muda` y frases de llamada a pulsar el botón
+como `pulsa el botón` / `botón de abajo`) y cebos de phishing o premios. Los
+criterios de spam de Jev tratan igualmente como la mitad de invitación del patrón
+el invitar a los miembros a pulsar un botón de acceso en un anuncio de mudanza,
+traslado o cierre. La lista negra nunca banea por sí sola: una coincidencia solo
+permite al mensaje saltarse `ignored_limit` para que Jev lo revise después de
+los primeros N análisis del usuario. Esos mensajes se borran y se modera al
+remitente solo cuando Jev los confirma como spam accionable según los umbrales
+habituales por categoría; los resultados limpio, academia o error de Jev los
+dejan sin moderar. Los mensajes que no coinciden con la lista negra, una vez
+agotado el cupo, se ignoran como antes. Las palabras coincidentes y el cuerpo de
+los mensajes nunca se registran en logs ni se guardan.
 
-As an optional diagnostics aid, the user ID in `DANIEL` can send private
-messages to the bot and receive a `Spam` verdict (`sí`/`no`), the category, the
-Jev probability, and the configured threshold. The `Spam` verdict reflects the
-full ban policy: it is `sí` only when the probability is strictly above the
-threshold and the category is not `anuncio_academia`. That private path is
-read-only: it does not change counters, persist anything about the message, or
-attempt bans. Other private chats are ignored, and the feature is inactive when
-`DANIEL` is unset or empty.
+Como ayuda opcional de diagnóstico, el ID de usuario indicado en `DANIEL` puede
+enviar mensajes privados al bot y recibir un veredicto `Spam` (`sí`/`no`), la
+categoría, la probabilidad de Jev y el umbral configurado. El veredicto `Spam`
+refleja la política completa de baneo: es `sí` solo cuando la probabilidad es
+estrictamente superior al umbral y la categoría no es `anuncio_academia`. Esta
+vía privada es de solo lectura: no modifica contadores, no guarda nada sobre el
+mensaje ni intenta baneos. Los demás chats privados se ignoran, y la función está
+inactiva cuando `DANIEL` no está definido o está vacío.
 
-## The `/check` command
+## El comando `/check`
 
-Group administrators, the group owner, and the user ID in `DANIEL` can review
-one specific message on demand by replying to it with `/check` inside a group
-or supergroup. The command has no effect outside a group. Anyone else running
-it in a group gets `No tienes permiso para usar /check en este grupo.`
+Los administradores del grupo, el propietario del grupo y el ID de usuario
+indicado en `DANIEL` pueden revisar un mensaje concreto bajo demanda
+respondiendo a él con `/check` dentro de un grupo o supergrupo. El comando no
+tiene efecto fuera de un grupo. Cualquier otra persona que lo use en un grupo
+recibe `No tienes permiso para usar /check en este grupo.`
 
-The reviewed message goes through the same pipeline as any other new group
-message, so the outcome is the one the bot would have reached on its own:
+El mensaje revisado pasa por el mismo flujo que cualquier otro mensaje nuevo del
+grupo, por lo que el resultado es el mismo al que habría llegado el bot por sí
+solo:
 
-- The user's global `CLASSIFY_FIRST_N` budget is respected unless the message
-  matches the static blacklist. When the user already has that many successful
-  analyses and the message does not match the blacklist, the reply says that
-  the user already has several messages and the message is not classified.
-- The threshold that applies to the Jev category of the message decides whether
-  it is spam, and `anuncio_academia` messages stay exempt.
-- A spam message is deleted from that group and the user is banned in every
-  active group where the bot is present, with the same per-group notice as the
-  automatic path. If the user was already marked as spam earlier, the bot does
-  not ban again: it only tries to delete the message.
+- Se respeta el cupo global de `CLASSIFY_FIRST_N` del usuario salvo que el
+  mensaje coincida con la lista negra estática. Cuando el usuario ya tiene
+  tantos análisis correctos y el mensaje no coincide con la lista negra, la
+  respuesta indica que el usuario ya tiene varios mensajes analizados y no se
+  clasifica.
+- El umbral aplicable a la categoría de Jev del mensaje decide si es spam, y los
+  mensajes `anuncio_academia` siguen exentos.
+- Un mensaje de spam se borra en ese grupo y el usuario se banea en todos los
+  grupos activos donde está el bot, con el mismo aviso por grupo que en la vía
+  automática. Si el usuario ya estaba marcado como spam anteriormente, el bot
+  no lo vuelve a banear: solo intenta borrar el mensaje.
 
-The reply reports the `Spam` verdict, the category, the Jev probability, and
-the threshold that was applied:
+La respuesta informa del veredicto `Spam`, la categoría, la probabilidad de Jev
+y el umbral aplicado:
 
 ```
 Spam: sí
@@ -191,81 +207,89 @@ Umbral: 0.50
 Mensaje borrado y veto aplicado en los grupos activos.
 ```
 
-When there is no verdict report, the reply explains why: `Responde a un mensaje
-con /check para revisarlo.` (`/check` is not a reply), `No se pueden revisar
-mensajes de bots.` (target author is a bot), `El mensaje no tiene texto para
-revisar.` (nothing to analyze), `El usuario ya tiene varios mensajes
-analizados; no se comprueba.` (budget spent without a blacklist match), or `No
-se pudo clasificar el mensaje (error técnico).` (Jev failure). For a user
-already marked as spam, the note is instead `El usuario ya estaba marcado como
-spam. Mensaje borrado.` or `El usuario ya estaba marcado como spam. No se pudo
-borrar el mensaje.`, and for an exempt academy advertisement the verdict line
-is `no (exento: anuncio_academia)`.
+Cuando no hay informe de veredicto, la respuesta explica el motivo:
+`Responde a un mensaje con /check para revisarlo.` (`/check` no es una respuesta
+a un mensaje), `No se pueden revisar mensajes de bots.` (el autor del mensaje es
+un bot), `El mensaje no tiene texto para revisar.` (no hay nada que analizar),
+`El usuario ya tiene varios mensajes analizados; no se comprueba.` (cupo agotado
+sin coincidencia en la lista negra) o `No se pudo clasificar el mensaje (error técnico).`
+(fallo de Jev). Para un usuario ya marcado como spam, la nota es en cambio `El
+usuario ya estaba marcado como spam. Mensaje borrado.` o `El usuario ya estaba
+marcado como spam. No se pudo borrar el mensaje.`, y para un anuncio de academia
+exento la línea de veredicto es `no (exento: anuncio_academia)`.
 
-Text that is not `/check` is still classified as usual, and the message that
-carries the command is never classified as user content.
+El texto que no es `/check` se clasifica como siempre, y el mensaje que contiene
+el comando nunca se clasifica como contenido de usuario.
 
-## Privacy and moderation behavior
+## Privacidad y comportamiento de moderación
 
-The text or caption being classified is sent to the configured Jev endpoint,
-along with any hidden `text_link` URLs and inline button labels/URLs extracted
-from that message (for group and `/check` paths). It is sent without Telegram
-user IDs, group IDs, or group names. Review the current OpenCode Zen and
-provider privacy/retention terms before enabling the bot in a group, and
-inform group members that message content is processed by an external service.
+El texto o pie de foto que se está clasificando se envía al endpoint de Jev
+configurado, junto con cualquier URL oculta de `text_link` y las etiquetas/URLs
+de los botones en línea extraídas de ese mensaje (en las vías de grupo y
+`/check`). Se envía sin IDs de usuario de Telegram, IDs de grupo ni nombres de
+grupo. Revisa los términos actuales de privacidad y retención de OpenCode Zen y
+del proveedor antes de activar el bot en un grupo, e informa a los miembros del
+grupo de que el contenido de los mensajes lo procesa un servicio externo.
 
-The bot does not persist or log message bodies, captions, button labels/URLs,
-or authorization secrets. SQLite stores operational metadata needed for moderation: Telegram
-user/group IDs, group registration metadata, global message/analysis counters,
-the numeric spam probability, the normalized spam category, and per-group
-ban/notice outcomes and safe error codes. Keep the database and its backups
-access-controlled. Logs contain
-analysis outcomes, the normalized category, Telegram chat/user IDs, HTTP status
-codes, and technical error categories — never message bodies, captions, or
-response content.
+El bot no guarda ni registra en logs cuerpos de mensajes, pies de foto,
+etiquetas/URLs de botones ni secretos de autorización. SQLite almacena los
+metadatos operativos necesarios para moderar: IDs de usuario y de grupo de
+Telegram, metadatos de registro de grupos, contadores globales de mensajes y
+análisis, la probabilidad numérica de spam, la categoría de spam normalizada y
+los resultados por grupo de baneos y avisos junto con códigos de error seguros.
+Mantén la base de datos y sus copias de seguridad bajo control de acceso. Los
+logs contienen resultados de análisis, la categoría normalizada, IDs de chat y
+de usuario de Telegram, códigos de estado HTTP y categorías técnicas de error,
+nunca cuerpos de mensajes, pies de foto ni contenido de las respuestas.
 
-At startup the bot probes Jev once with a fixed, non-user text and logs whether
-the connection and credentials work. Each Jev call also logs its HTTP status or
-connection error and the model that served it, including when the fallback
-model takes over, so connectivity and rate limiting can be verified from the
-logs at any time.
+Al arrancar, el bot sondea Jev una vez con un texto fijo y ajeno a usuarios, y
+registra en el log si la conexión y las credenciales funcionan. Cada llamada a
+Jev también registra su estado HTTP o error de conexión y el modelo que la ha
+atendido, incluido cuándo entra el modelo de respaldo, para poder comprobar en
+cualquier momento la conectividad y el límite de peticiones desde los logs.
 
-Telegram polling is resilient to transient network failures. aiogram already
-retries its own `getUpdates` loop, but the first `getMe` call made when polling
-starts lets a connection error escape. Instead of letting the process die, the
-bot retries polling with a backoff that doubles from 1 second up to 30 and
-resets after a session that ran for at least 30 seconds.
+El sondeo a Telegram (polling) resiste los fallos de red transitorios. aiogram
+ya reintenta su propio bucle de `getUpdates`, pero la primera llamada a `getMe`
+que hace al iniciarse el sondeo deja escapar un error de conexión. En vez de
+dejar que el proceso muera, el bot reintenta el sondeo con una espera
+incremental (*backoff*) que se duplica desde 1 segundo hasta 30 y se reinicia
+tras una sesión que haya durado al menos 30 segundos.
 
-When a probability is strictly above the threshold and the category is not
-`anuncio_academia`, the bot deletes the message that triggered the detection
-and attempts
-`banChatMember(chat_id, user_id, revoke_messages=True)` for every active group
-and sends a separate outcome notice in each group where sending is permitted.
-Deleting the triggering message requires the "Delete messages" administrator
-right; if the deletion fails for lack of that right, the bot posts a warning
-in the group asking administrators to grant it.
-`revoke_messages=True` only revokes the removed user's access to
-messages sent before the ban and never removes the spam for the rest of the
-group. Ban and notice results are recorded independently; Telegram calls and
-SQLite cannot provide exactly-once delivery if the process stops mid-operation.
+Cuando la probabilidad es estrictamente superior al umbral y la categoría no es
+`anuncio_academia`, el bot borra el mensaje que provocó la detección e intenta
+`banChatMember(chat_id, user_id, revoke_messages=True)` en todos los grupos
+activos, además de enviar un aviso independiente del resultado en cada grupo
+donde esté permitido escribir. Borrar el mensaje que lo provocó requiere el
+permiso de administrador para eliminar mensajes (*Delete messages*); si el
+borrado falla por falta de ese permiso, el bot publica un aviso en el grupo
+pidiendo a los administradores que lo concedan. `revoke_messages=True` solo
+revoca el acceso del usuario expulsado a los mensajes enviados antes del baneo
+y nunca elimina el spam para el resto del grupo. Los resultados del baneo y de
+los avisos se registran de forma independiente: las llamadas a Telegram y
+SQLite no pueden garantizar entrega exactamente una vez (*exactly-once*) si el
+proceso se detiene a mitad de la operación.
 
-## License
+## Licencia
 
 Copyright (C) 2026 Daniel Altea Carmona.
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU Affero General Public License as published by the Free
-Software Foundation, either version 3 of the License, or (at your option) any
-later version.
+Este programa es software libre: puedes redistribuirlo y/o modificarlo bajo los
+términos de la Licencia Pública General Affero de GNU publicada por la Free
+Software Foundation, ya sea la versión 3 de la Licencia o (a tu elección)
+cualquier versión posterior.
 
-This program is distributed in the hope that it will be useful, but WITHOUT
-ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
-FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more
-details.
+Este programa se distribuye con la esperanza de que sea útil, pero SIN NINGUNA
+GARANTÍA; ni siquiera la garantía implícita de COMERCIABILIDAD o IDONEIDAD PARA
+UN PROPÓSITO PARTICULAR. Consulta la Licencia Pública General Affero de GNU
+para más detalles.
 
-You should have received a copy of the license along with this program; it is
-in [LICENSE](LICENSE). If not, see <https://www.gnu.org/licenses/>.
+Deberías haber recibido una copia de la licencia junto con este programa; está en
+[LICENSE](LICENSE). Si no es así, consulta <https://www.gnu.org/licenses/>.
 
-Because the bot is operated as a network service, section 13 of the license
-applies: if you run a modified version, you must offer its users access to the
-corresponding source of your version.
+*(Nota: el texto oficial y vinculante de la licencia es la versión en inglés de
+AGPL-3.0 incluida en [LICENSE](LICENSE); el párrafo anterior es una traducción
+orientativa.)*
+
+Como el bot se opera como un servicio en red, aplica la sección 13 de la
+licencia: si ejecutas una versión modificada, debes ofrecer a sus usuarios
+acceso al código fuente correspondiente de tu versión.
