@@ -6,6 +6,11 @@ threshold and the message is not an `anuncio_academia` advertisement, it
 attempts to ban that user in every active group where the bot is present.
 Academy and course advertisements above the threshold are exempt.
 
+The bot is aimed at Spanish-language groups: its classifier prompts, static
+blacklist terms, and Telegram replies are in Spanish. The Jev prompt still
+instructs the model not to mark a message as spam merely for being in another
+language.
+
 ## Requirements and setup
 
 - Python 3.11 or newer.
@@ -83,7 +88,7 @@ deployment through Dokploy's GitHub integration/webhook.
 | `SPAM_THRESHOLD_PUBLICIDAD` | No | `0.70`; ban threshold applied to `spam_publicidad`. |
 | `JEV_TIMEOUT_SECONDS` | No | `30` seconds. |
 | `LOG_LEVEL` | No | `INFO`. |
-| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results and to run `/check` in any group. |
+| `DANIEL` | No | Unset. A Telegram user ID allowed to DM the bot for on-demand classification results and to run `/check` in any group (`DANIEL` is only the variable's name; the value is a numeric Telegram user ID). |
 
 OpenCode Zen applies a request rate limit per API key and answers with HTTP
 429 once it is exceeded. The bot handles that in two ways. It paces its own
@@ -158,7 +163,8 @@ attempt bans. Other private chats are ignored, and the feature is inactive when
 
 Group administrators, the group owner, and the user ID in `DANIEL` can review
 one specific message on demand by replying to it with `/check` inside a group
-or supergroup. The command has no effect outside a group.
+or supergroup. The command has no effect outside a group. Anyone else running
+it in a group gets `No tienes permiso para usar /check en este grupo.`
 
 The reviewed message goes through the same pipeline as any other new group
 message, so the outcome is the one the bot would have reached on its own:
@@ -171,7 +177,8 @@ message, so the outcome is the one the bot would have reached on its own:
   it is spam, and `anuncio_academia` messages stay exempt.
 - A spam message is deleted from that group and the user is banned in every
   active group where the bot is present, with the same per-group notice as the
-  automatic path.
+  automatic path. If the user was already marked as spam earlier, the bot does
+  not ban again: it only tries to delete the message.
 
 The reply reports the `Spam` verdict, the category, the Jev probability, and
 the threshold that was applied:
@@ -183,6 +190,17 @@ Probabilidad: 0.9700
 Umbral: 0.50
 Mensaje borrado y veto aplicado en los grupos activos.
 ```
+
+When there is no verdict report, the reply explains why: `Responde a un mensaje
+con /check para revisarlo.` (`/check` is not a reply), `No se pueden revisar
+mensajes de bots.` (target author is a bot), `El mensaje no tiene texto para
+revisar.` (nothing to analyze), `El usuario ya tiene varios mensajes
+analizados; no se comprueba.` (budget spent without a blacklist match), or `No
+se pudo clasificar el mensaje (error técnico).` (Jev failure). For a user
+already marked as spam, the note is instead `El usuario ya estaba marcado como
+spam. Mensaje borrado.` or `El usuario ya estaba marcado como spam. No se pudo
+borrar el mensaje.`, and for an exempt academy advertisement the verdict line
+is `no (exento: anuncio_academia)`.
 
 Text that is not `/check` is still classified as usual, and the message that
 carries the command is never classified as user content.
