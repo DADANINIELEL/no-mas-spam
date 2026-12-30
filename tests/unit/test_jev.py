@@ -748,3 +748,46 @@ async def test_concurrent_classifications_wait_for_the_pacing_interval():
             )
 
     assert delays == [5.0]
+
+
+@pytest.mark.parametrize("status", [400, 403, 404])
+@pytest.mark.asyncio
+async def test_rejected_primary_falls_back_to_fallback_model(status):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=status)
+            mocked.post(ENDPOINT, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_wait)
+
+            result = await client.classify(MESSAGE)
+
+            assert result == Classification(0.97, "spam_estafa")
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 404])
+@pytest.mark.asyncio
+async def test_rejected_fallback_model_is_not_retried(status):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=status, repeat=True)
+            client = JevClient(session, fallback_settings(), sleep_func=no_wait)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+
+@pytest.mark.parametrize("status", [400, 403, 404])
+@pytest.mark.asyncio
+async def test_rejected_model_without_fallback_is_not_retried(status):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, status=status, repeat=True)
+            client = JevClient(session, make_settings(), sleep_func=no_sleep)
+
+            with pytest.raises(JevError):
+                await client.classify(MESSAGE)
+
+            assert len(requests_for(mocked, ENDPOINT)) == 1

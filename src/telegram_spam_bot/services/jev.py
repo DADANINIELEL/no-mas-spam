@@ -36,6 +36,10 @@ RETRY_DELAYS = (0.5, 1.0)
 # never waits indefinitely for a rate-limited endpoint.
 MAX_RETRY_AFTER_SECONDS = 30.0
 
+# Statuses that may mean the requested model was withdrawn or rejected. They are
+# not retried with the same model, but a different model may still answer.
+MODEL_REJECTED_STATUSES = frozenset({400, 403, 404})
+
 
 @dataclass(frozen=True)
 class _Attempt:
@@ -49,7 +53,8 @@ def _build_plan(primary: str, fallback: str | None) -> tuple[_Attempt, ...]:
     """Return the ordered attempts used for one classification.
 
     The primary model is tried first. When a distinct fallback model is
-    configured, it takes over after a transient failure of the primary one.
+    configured, it takes over after a transient failure of the primary one, or
+    when the endpoint rejects the primary one (``MODEL_REJECTED_STATUSES``).
     The last model of the chain gets one extra retry of its own.
     """
     models = [primary]
@@ -159,6 +164,17 @@ class JevClient:
                             attempt_number,
                             attempt.model,
                         )
+                        next_model = (
+                            plan[attempt_number].model
+                            if attempt_number < len(plan)
+                            else attempt.model
+                        )
+                        if (
+                            response.status in MODEL_REJECTED_STATUSES
+                            and next_model != attempt.model
+                        ):
+                            last_status = response.status
+                            continue
                         raise JevError("Jev request failed")
                     try:
                         result = await response.json()

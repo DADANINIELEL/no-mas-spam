@@ -86,7 +86,7 @@ Dokploy con GitHub.
 | `OPENCODE_API_KEY` | Sí | Clave de API de OpenCode Zen. |
 | `JEV_ENDPOINT` | No | `https://opencode.ai/zen/v1/systemone` (debe usar HTTPS). |
 | `JEV_MODEL` | No | `jev-1.14`. |
-| `JEV_FALLBACK_MODEL` | No | Sin valor. Modelo usado cuando `JEV_MODEL` falla de forma transitoria. |
+| `JEV_FALLBACK_MODEL` | No | Sin valor. Modelo usado cuando `JEV_MODEL` falla de forma transitoria o se rechaza con 400, 403 o 404. |
 | `JEV_MIN_INTERVAL_SECONDS` | No | `5`; segundos mínimos entre peticiones a Jev. `0` desactiva el ritmo. |
 | `DB_PATH` | No | `./data/bot.sqlite3`; usa almacenamiento persistente y escribible. |
 | `CLASSIFY_FIRST_N` | No | `3` análisis correctos por usuario, de forma global entre grupos. Los mensajes que coinciden con la lista negra estática llegan a Jev incluso tras agotarse ese cupo. |
@@ -105,7 +105,10 @@ usuarios se encola en vez de enviarse toda de golpe. Por otro, cuando una
 petición aun así falla por límite de peticiones, error del servidor o error de
 red, el cliente pasa al modelo indicado en `JEV_FALLBACK_MODEL` cuando está
 definido y es distinto de `JEV_MODEL`; si el endpoint envía una cabecera
-`Retry-After`, esa espera sustituye al retraso de reintento. Una respuesta
+`Retry-After`, esa espera sustituye al retraso de reintento. También se pasa al
+modelo de respaldo si el modelo principal recibe un 400, 403 o 404 (por
+ejemplo, porque se ha retirado); estos estados nunca se reintentan con el mismo
+modelo. Una respuesta
 inválida nunca se reintenta con otro modelo, y un estado no transitorio como
 401 no se reintenta nunca. La configuración barata recomendada es
 `JEV_MODEL=jev-1.13-free` junto con `JEV_FALLBACK_MODEL=jev-1.14`, para que un
