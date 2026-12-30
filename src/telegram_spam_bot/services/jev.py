@@ -110,9 +110,17 @@ class JevClient:
 
     async def classify(self, text: str) -> Classification:
         """Return Jev's classification or raise a payload-free ``JevError``."""
-        plan = _build_plan(
-            self._settings.jev_model, self._settings.jev_fallback_model
+        return await self._classify(
+            text,
+            _build_plan(
+                self._settings.jev_model, self._settings.jev_fallback_model
+            ),
         )
+
+    async def _classify(
+        self, text: str, plan: tuple[_Attempt, ...]
+    ) -> Classification:
+        """Run the attempts of ``plan`` until one of them classifies ``text``."""
         headers = {
             "Authorization": f"Bearer {self._settings.opencode_api_key}",
             "Content-Type": "application/json",
@@ -257,14 +265,25 @@ class JevClient:
         }
 
     async def check_connection(self) -> bool:
-        """Probe Jev with fixed, non-user text to verify connectivity."""
-        try:
-            await self.classify(CONNECTIVITY_PROBE)
-        except JevError:
-            logger.warning("Jev connectivity check failed")
-            return False
-        logger.info("Jev connectivity check passed")
-        return True
+        """Probe every configured model with fixed, non-user text.
+
+        Each model is probed on its own, without falling back to the other, so
+        a broken fallback shows up at startup and not when it is first needed.
+        Return ``True`` only when all of them answer.
+        """
+        models = dict.fromkeys(
+            (self._settings.jev_model, self._settings.jev_fallback_model)
+        )
+        connected = True
+        for model in filter(None, models):
+            try:
+                await self._classify(CONNECTIVITY_PROBE, _build_plan(model, None))
+            except JevError:
+                logger.warning("Jev connectivity check failed model=%s", model)
+                connected = False
+            else:
+                logger.info("Jev connectivity check passed model=%s", model)
+        return connected
 
     @staticmethod
     def _extract_probability(result: Any) -> float:

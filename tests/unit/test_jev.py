@@ -791,3 +791,49 @@ async def test_rejected_model_without_fallback_is_not_retried(status):
                 await client.classify(MESSAGE)
 
             assert len(requests_for(mocked, ENDPOINT)) == 1
+
+
+@pytest.mark.asyncio
+async def test_check_connection_probes_both_models(caplog):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            mocked.post(ENDPOINT, payload=valid_response(), repeat=True)
+            client = JevClient(session, fallback_settings(), sleep_func=no_sleep)
+
+            with caplog.at_level(logging.INFO):
+                connected = await client.check_connection()
+
+            assert connected is True
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+    joined = _logged(caplog)
+    assert "Jev connectivity check passed model=free-model" in joined
+    assert "Jev connectivity check passed model=paid-model" in joined
+
+
+@pytest.mark.parametrize(
+    ("statuses", "broken", "healthy"),
+    [
+        ((404, 200), "free-model", "paid-model"),
+        ((200, 404), "paid-model", "free-model"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_check_connection_reports_each_model_on_its_own(
+    caplog, statuses, broken, healthy
+):
+    async with aiohttp.ClientSession() as session:
+        with aioresponses() as mocked:
+            for status in statuses:
+                mocked.post(ENDPOINT, status=status, payload=valid_response())
+            client = JevClient(session, fallback_settings(), sleep_func=no_sleep)
+
+            with caplog.at_level(logging.INFO):
+                connected = await client.check_connection()
+
+            assert connected is False
+            assert models_used(mocked, ENDPOINT) == ["free-model", "paid-model"]
+
+    joined = _logged(caplog)
+    assert f"Jev connectivity check failed model={broken}" in joined
+    assert f"Jev connectivity check passed model={healthy}" in joined
