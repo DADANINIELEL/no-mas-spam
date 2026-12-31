@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS users (
     spam_probability REAL CHECK (
         spam_probability IS NULL OR spam_probability BETWEEN 0 AND 1
     ),
-    spam_detected_at TEXT
+    spam_detected_at TEXT,
+    trusted INTEGER NOT NULL DEFAULT 0 CHECK (trusted IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS moderation_attempts (
@@ -68,6 +69,7 @@ async def open_database(path: Path) -> aiosqlite.Connection:
         await connection.executescript(_SCHEMA)
         await _migrate_moderation_notice_status(connection)
         await _migrate_moderation_spam_category(connection)
+        await _migrate_users_trusted(connection)
         connection._telegram_spam_bot_lock = asyncio.Lock()
         return connection
     except BaseException:
@@ -143,6 +145,18 @@ async def _migrate_moderation_spam_category(
 
     await connection.execute(
         "ALTER TABLE moderation_attempts ADD COLUMN spam_category TEXT"
+    )
+
+
+async def _migrate_users_trusted(connection: aiosqlite.Connection) -> None:
+    """Add the trusted flag on databases created by the old schema."""
+    cursor = await connection.execute("PRAGMA table_info(users)")
+    if any(row["name"] == "trusted" for row in await cursor.fetchall()):
+        return
+
+    await connection.execute(
+        "ALTER TABLE users ADD COLUMN trusted INTEGER NOT NULL DEFAULT 0 "
+        "CHECK (trusted IN (0, 1))"
     )
 
 

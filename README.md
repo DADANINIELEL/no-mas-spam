@@ -245,6 +245,20 @@ logs contienen resultados de análisis, la categoría normalizada, IDs de chat y
 de usuario de Telegram, códigos de estado HTTP y categorías técnicas de error,
 nunca cuerpos de mensajes, pies de foto ni contenido de las respuestas.
 
+### Desbloquear y avisos al propietario
+
+Con `PROPIETARIO` definido (y tras escribir al menos una vez al bot por privado):
+
+- `/unban` (solo en privado) lista los últimos usuarios marcados como spam y
+  `/unban <ID>` levanta el veto en los grupos donde se aplicó y marca al usuario
+  como de confianza, de modo que sus mensajes no se vuelven a clasificar. El
+  usuario tiene que volver a unirse por su cuenta.
+- El bot te avisa si la comprobación de Jev al arrancar falla, si fallan tres
+  clasificaciones seguidas y cuando Jev vuelve a responder.
+
+Un usuario ya marcado como spam también se expulsa de los grupos añadidos
+después, al entrar (si Telegram envía el aviso de nuevo miembro) o al escribir.
+
 Al arrancar, el bot sondea por separado el modelo principal y el de respaldo (si
 está definido) con un texto fijo y ajeno a usuarios, y
 registra en el log si la conexión y las credenciales funcionan. Cada llamada a

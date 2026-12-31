@@ -47,6 +47,18 @@ class TelegramBotProtocol(Protocol):
 
     async def get_chat(self, chat_id: int) -> object: ...
 
+    async def unban_chat_member(
+        self, chat_id: int, user_id: int, only_if_banned: bool = False
+    ) -> object: ...
+
+
+@dataclass(frozen=True)
+class UnbanResult:
+    """How many groups an unban reached and how many it could not."""
+
+    unbanned: int
+    failed: int
+
 
 @dataclass(frozen=True)
 class _Failure:
@@ -91,6 +103,48 @@ class ModerationService:
             if attempt.user_id == user_id and attempt.chat_id in active_chat_ids:
                 await self._process_attempt(attempt, display)
 
+    async def ban_in_group(
+        self,
+        user_id: int,
+        chat_id: int,
+        *,
+        category: str | None = None,
+        display: UserDisplay | None = None,
+        message_deleted: bool = True,
+    ) -> None:
+        """Ban an already detected spammer from a group not yet processed."""
+        await self._attempts.ensure_attempt(user_id, chat_id, category)
+        for attempt in await self._attempts.list_pending():
+            if attempt.user_id == user_id and attempt.chat_id == chat_id:
+                await self._process_attempt(attempt, display, message_deleted)
+
+    async def unban_everywhere(self, user_id: int) -> UnbanResult:
+        """Lift the bans recorded for a user and drop their pending work.
+
+        Groups where Telegram rejects the unban are kept, closed to further
+        retries, so that running the unban again reaches them.
+        """
+        unbanned = failed = 0
+        for chat_id in await self._attempts.chat_ids_for(user_id):
+            failure = await _call_with_one_retry(
+                lambda: self._bot.unban_chat_member(
+                    chat_id=chat_id, user_id=user_id, only_if_banned=True
+                ),
+                self._sleep,
+            )
+            if failure is None:
+                unbanned += 1
+                await self._attempts.delete_attempt(user_id, chat_id)
+            else:
+                failed += 1
+                await self._attempts.set_ban_status(
+                    user_id, chat_id, "banned", failure.error_code
+                )
+                await self._attempts.set_notice_status(
+                    user_id, chat_id, "sent", failure.error_code
+                )
+        return UnbanResult(unbanned, failed)
+
     async def spam_category_for(self, user_id: int) -> str | None:
         """Return the spam category stored with the user's detection."""
         return await self._attempts.spam_category_for(user_id)
@@ -105,7 +159,10 @@ class ModerationService:
                 await self._process_attempt(attempt)
 
     async def _process_attempt(
-        self, attempt: ModerationAttempt, display: UserDisplay | None = None
+        self,
+        attempt: ModerationAttempt,
+        display: UserDisplay | None = None,
+        message_deleted: bool = True,
     ) -> None:
         ban_status = attempt.ban_status
         last_error = attempt.last_error
@@ -132,7 +189,7 @@ class ModerationService:
         if attempt.notice_status in {"pending", "failed"}:
             if display is None:
                 display = await self._fetch_display(attempt.user_id)
-            text = _notice_text(attempt, ban_status, display)
+            text = _notice_text(attempt, ban_status, display, message_deleted)
             failure = await _call_with_one_retry(
                 lambda: self._bot.send_message(
                     chat_id=attempt.chat_id, text=text, parse_mode="HTML"
@@ -229,11 +286,16 @@ def is_permission_error(error: Exception) -> bool:
 
 
 def _notice_text(
-    attempt: ModerationAttempt, ban_status: str, display: UserDisplay | None
+    attempt: ModerationAttempt,
+    ban_status: str,
+    display: UserDisplay | None,
+    message_deleted: bool = True,
 ) -> str:
     mention = _mention(attempt.user_id, display)
     if ban_status == "banned":
         label = _category_label(attempt.spam_category)
+        if not message_deleted:
+            return f"El usuario {mention} fue expulsado por {label}."
         return (
             f"El usuario {mention} fue expulsado y eliminado su mensaje por {label}."
         )

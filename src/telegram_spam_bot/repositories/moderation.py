@@ -128,6 +128,39 @@ class ModerationRepository:
                 await self._database.rollback()
                 raise
 
+    async def ensure_attempt(
+        self, user_id: int, chat_id: int, category: str | None
+    ) -> None:
+        """Create pending work for one group unless it already exists."""
+        async with database_lock(self._database):
+            await self._database.execute(
+                """
+                INSERT INTO moderation_attempts
+                    (user_id, chat_id, ban_status, notice_status,
+                     spam_category, updated_at)
+                VALUES (?, ?, 'pending', 'pending', ?, ?)
+                ON CONFLICT(user_id, chat_id) DO NOTHING
+                """,
+                (user_id, chat_id, category, _utc_now()),
+            )
+
+    async def chat_ids_for(self, user_id: int) -> list[int]:
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                "SELECT chat_id FROM moderation_attempts "
+                "WHERE user_id = ? ORDER BY chat_id",
+                (user_id,),
+            )
+            rows = await cursor.fetchall()
+        return [row["chat_id"] for row in rows]
+
+    async def delete_attempt(self, user_id: int, chat_id: int) -> None:
+        async with database_lock(self._database):
+            await self._database.execute(
+                "DELETE FROM moderation_attempts WHERE user_id = ? AND chat_id = ?",
+                (user_id, chat_id),
+            )
+
     async def set_ban_status(
         self, user_id: int, chat_id: int, status: str, error: str | None = None
     ) -> None:

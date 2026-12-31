@@ -43,6 +43,9 @@ class FakeModeration:
     async def spam_category_for(self, user_id):
         return self.spam_category
 
+    async def ban_in_group(self, user_id, chat_id, **kwargs):
+        pass
+
 
 def settings(*, first_n=3, threshold=0.90, estafa=0.50, publicidad=0.70):
     catalog = {"spam_estafa": estafa, "spam_publicidad": publicidad}

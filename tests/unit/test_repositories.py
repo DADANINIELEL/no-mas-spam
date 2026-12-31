@@ -78,6 +78,7 @@ async def test_user_analysis_and_spam_detection_store_only_numeric_state(databas
         "successful_analysis_count",
         "spam_probability",
         "spam_detected_at",
+        "trusted",
     }
     assert await users.get(999) is None
 

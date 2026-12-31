@@ -14,7 +14,7 @@ from telegram_spam_bot.services.classification import (
     Classification,
     is_actionable_spam,
 )
-from telegram_spam_bot.services.moderation import UserDisplay
+from telegram_spam_bot.services.moderation import UnbanResult, UserDisplay
 
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ ProcessStatus = Literal[
     "not_spam",
     "exempt_ad",
     "spam_detected",
+    "trusted",
 ]
 
 
@@ -56,6 +57,18 @@ class Moderation(Protocol):
     ) -> None: ...
 
     async def spam_category_for(self, user_id: int) -> str | None: ...
+
+    async def ban_in_group(
+        self,
+        user_id: int,
+        chat_id: int,
+        *,
+        category: str | None = None,
+        display: UserDisplay | None = None,
+        message_deleted: bool = True,
+    ) -> None: ...
+
+    async def unban_everywhere(self, user_id: int) -> UnbanResult: ...
 
 
 @dataclass
@@ -141,6 +154,47 @@ class MessageProcessor:
         )
         return result
 
+    async def is_flagged(self, user_id: int) -> bool:
+        """Whether the user was already detected as a spammer."""
+        existing = await self._users.get(user_id)
+        return existing is not None and existing.spam_detected_at is not None
+
+    async def ban_if_flagged(
+        self,
+        chat_id: int,
+        chat_type: str,
+        title: str | None,
+        user_id: int,
+        display: UserDisplay | None = None,
+        *,
+        message_deleted: bool = True,
+    ) -> bool:
+        """Ban a known spammer without classifying anything."""
+        async with self._user_locks.hold(user_id):
+            if not await self.is_flagged(user_id):
+                return False
+            await self._groups.upsert_observed(chat_id, title, chat_type)
+            await self._moderation.ban_in_group(
+                user_id,
+                chat_id,
+                category=await self._moderation.spam_category_for(user_id),
+                display=display,
+                message_deleted=message_deleted,
+            )
+            return True
+
+    async def unban(self, user_id: int) -> UnbanResult | None:
+        """Undo a detection; ``None`` when the user has nothing to undo."""
+        async with self._user_locks.hold(user_id):
+            existing = await self._users.get(user_id)
+            if existing is None or (
+                existing.spam_detected_at is None and not existing.trusted
+            ):
+                return None
+            # Trust first: an interrupted unban must not leave the user flagged.
+            await self._users.trust(user_id)
+            return await self._moderation.unban_everywhere(user_id)
+
     async def _process_locked(
         self,
         chat_id: int,
@@ -151,13 +205,18 @@ class MessageProcessor:
         display: UserDisplay | None = None,
     ) -> ProcessResult:
         existing = await self._users.get(user_id)
+        await self._groups.upsert_observed(chat_id, title, chat_type)
         if existing is not None and existing.spam_detected_at is not None:
             category = await self._moderation.spam_category_for(user_id)
+            await self._moderation.ban_in_group(
+                user_id, chat_id, category=category, display=display
+            )
             return ProcessResult(
                 "spam_detected", existing.spam_probability, False, category
             )
+        if existing is not None and existing.trusted:
+            return ProcessResult("trusted")
 
-        await self._groups.upsert_observed(chat_id, title, chat_type)
         counters = await self._users.record_eligible_message(user_id)
         if (
             counters.successful_analysis_count >= self._settings.classify_first_n

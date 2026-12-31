@@ -17,6 +17,7 @@ class UserCounters:
     successful_analysis_count: int
     spam_probability: float | None
     spam_detected_at: str | None
+    trusted: bool = False
 
 
 class UserRepository:
@@ -62,6 +63,34 @@ class UserRepository:
                 (probability, _utc_now(), user_id),
             )
 
+    async def trust(self, user_id: int) -> None:
+        """Clear a detection and exempt the user from automatic checks."""
+        async with _transaction(self._database):
+            await _ensure_user(self._database, user_id)
+            await self._database.execute(
+                """
+                UPDATE users
+                SET spam_detected_at = NULL, spam_probability = NULL, trusted = 1
+                WHERE user_id = ?
+                """,
+                (user_id,),
+            )
+
+    async def list_flagged(self, limit: int = 10) -> list[UserCounters]:
+        """Return the most recently detected spammers."""
+        async with database_lock(self._database):
+            cursor = await self._database.execute(
+                """
+                SELECT user_id, eligible_message_count, successful_analysis_count,
+                       spam_probability, spam_detected_at, trusted
+                FROM users WHERE spam_detected_at IS NOT NULL
+                ORDER BY spam_detected_at DESC LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = await cursor.fetchall()
+        return [_user_counters(row) for row in rows]
+
     async def count(self) -> int:
         async with database_lock(self._database):
             cursor = await self._database.execute("SELECT COUNT(*) FROM users")
@@ -76,7 +105,7 @@ class UserRepository:
         cursor = await self._database.execute(
             """
             SELECT user_id, eligible_message_count, successful_analysis_count,
-                   spam_probability, spam_detected_at
+                   spam_probability, spam_detected_at, trusted
             FROM users WHERE user_id = ?
             """,
             (user_id,),
@@ -122,6 +151,7 @@ def _user_counters(row: aiosqlite.Row) -> UserCounters:
         successful_analysis_count=row["successful_analysis_count"],
         spam_probability=row["spam_probability"],
         spam_detected_at=row["spam_detected_at"],
+        trusted=bool(row["trusted"]),
     )
 
 

@@ -69,6 +69,14 @@ _SERVICE_MESSAGE_FIELDS = (
 )
 
 
+def _display(user) -> UserDisplay:
+    return UserDisplay(
+        username=user.username,
+        first_name=user.first_name,
+        last_name=user.last_name,
+    )
+
+
 def register_message_handlers(
     router: Router, bot: Bot, processor: MessageProcessor
 ) -> None:
@@ -80,6 +88,17 @@ def register_message_handlers(
             return
         if getattr(message, "sender_chat", None) is not None:
             return
+        for member in getattr(message, "new_chat_members", None) or ():
+            # A known spammer is banned on entry, before writing anything.
+            if not member.is_bot:
+                await processor.ban_if_flagged(
+                    chat.id,
+                    chat.type,
+                    chat.title,
+                    member.id,
+                    _display(member),
+                    message_deleted=False,
+                )
         if any(getattr(message, field, None) for field in _SERVICE_MESSAGE_FIELDS):
             return
 
@@ -90,7 +109,9 @@ def register_message_handlers(
         if is_check_command(message.text):
             return
         content = build_analysis_text(message)
-        if content is None or not content.strip():
+        has_content = content is not None and bool(content.strip())
+        # Media without text is only acted on for known spammers.
+        if not has_content and not await processor.is_flagged(user.id):
             return
 
         try:
@@ -103,11 +124,13 @@ def register_message_handlers(
         if membership.status in {"creator", "administrator"}:
             return
 
-        display = UserDisplay(
-            username=user.username,
-            first_name=user.first_name,
-            last_name=user.last_name,
-        )
+        display = _display(user)
+        if not has_content:
+            if await processor.ban_if_flagged(
+                chat.id, chat.type, chat.title, user.id, display
+            ):
+                await delete_spam_message(bot, chat.id, message.message_id)
+            return
         result = await processor.process(
             chat_id=chat.id,
             chat_type=chat.type,

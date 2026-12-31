@@ -24,6 +24,7 @@ _NO_PERMISSION = "No tienes permiso para usar /check en este grupo."
 _NO_TEXT = "El mensaje no tiene texto para revisar."
 _NO_BOT = "No se pueden revisar mensajes de bots."
 _LIMIT_REPORT = "El usuario ya tiene varios mensajes analizados; no se comprueba."
+_TRUSTED_REPORT = "El usuario es de confianza (/unban); no se comprueba."
 _FAILURE_REPORT = "No se pudo clasificar el mensaje (error técnico)."
 
 
@@ -137,6 +138,8 @@ def _format_report(
     """Render the review outcome with the data an administrator needs."""
     if result.status == "ignored_limit":
         return _LIMIT_REPORT
+    if result.status == "trusted":
+        return _TRUSTED_REPORT
     if result.status == "jevs_error":
         return _FAILURE_REPORT
 

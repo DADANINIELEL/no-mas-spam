@@ -16,11 +16,13 @@ from telegram_spam_bot.handlers.check import register_check_handlers
 from telegram_spam_bot.handlers.membership import register_membership_handlers
 from telegram_spam_bot.handlers.messages import register_message_handlers
 from telegram_spam_bot.handlers.private import register_private_inspection_handlers
+from telegram_spam_bot.handlers.unban import register_unban_handlers
 from telegram_spam_bot.repositories import (
     GroupRepository,
     ModerationRepository,
     UserRepository,
 )
+from telegram_spam_bot.services.alerts import JevMonitor
 from telegram_spam_bot.services.jev import JevClient
 from telegram_spam_bot.services.inspector import MessageInspector
 from telegram_spam_bot.services.message_processor import MessageProcessor
@@ -104,7 +106,9 @@ async def main() -> None:
         groups = GroupRepository(database)
         users = UserRepository(database)
         moderation_attempts = ModerationRepository(database)
-        classifier = JevClient(jev_session, settings)
+        classifier = JevMonitor(
+            JevClient(jev_session, settings), bot, settings.proprietario_user_id
+        )
         moderation = ModerationService(
             bot, groups, users, moderation_attempts
         )
@@ -121,6 +125,9 @@ async def main() -> None:
             router, bot, processor, settings, settings.proprietario_user_id
         )
         register_message_handlers(router, bot, processor)
+        register_unban_handlers(
+            router, bot, processor, users, settings.proprietario_user_id
+        )
         register_private_inspection_handlers(
             router, inspector, settings.proprietario_user_id
         )

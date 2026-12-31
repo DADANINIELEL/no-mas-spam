@@ -134,7 +134,9 @@ async def test_author_profile_reaches_processor_for_group_mentions():
 )
 async def test_ineligible_updates_do_not_reach_processor(message):
     bot = SimpleNamespace(get_chat_member=AsyncMock())
-    processor = SimpleNamespace(process=AsyncMock())
+    processor = SimpleNamespace(
+        process=AsyncMock(), is_flagged=AsyncMock(return_value=False)
+    )
     router = Router()
     register_message_handlers(router, bot, processor)
 
